@@ -40,7 +40,7 @@
 
 ## Kurulum
 
-1. **[MacBook-Lively-1.1.0.zip](https://github.com/mwerrtt/macbook-lively/releases/download/v1.1.0/MacBook-Lively-1.1.0.zip)** dosyasını indirip aç. macOS 14 ya da üzeri gerekir.
+1. **[MacBook-Lively-1.2.0.zip](https://github.com/mwerrtt/macbook-lively/releases/download/v1.2.0/MacBook-Lively-1.2.0.zip)** dosyasını indirip aç. macOS 14 ya da üzeri gerekir.
 2. **MacBook Lively**'yi Uygulamalar klasörüne sürükleyip aç.
 3. Uygulamada ücretli Apple geliştirici imzası olmadığı için macOS ilk açılışı engeller. **Sistem Ayarları > Gizlilik ve Güvenlik** bölümünde aşağı inip **Yine de Aç**'a tıkla. Bunu yalnızca bir kez yaparsın.
 

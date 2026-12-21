@@ -2,7 +2,7 @@
 # Builds dist/MacBook Lively.app. Pass --universal to include Intel Macs.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-VERSION="${VERSION:-1.1.0}"
+VERSION="${VERSION:-1.2.0}"
 ARCHS=()
 [[ "${1:-}" == "--universal" ]] && ARCHS=(--arch arm64 --arch x86_64)
 
