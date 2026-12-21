@@ -9,5 +9,6 @@ let package = Package(
         .executableTarget(name: "MacBookLively", dependencies: ["LivelyCore"]),
         .executableTarget(name: "LoopRenderer"),
         .testTarget(name: "LivelyCoreTests", dependencies: ["LivelyCore"]),
+        .testTarget(name: "AppTests", dependencies: ["MacBookLively"]),
     ]
 )

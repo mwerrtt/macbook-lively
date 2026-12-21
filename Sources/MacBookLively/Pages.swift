@@ -212,7 +212,7 @@ struct LockScreenPage: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear {
+        .task(id: model.wallpapers.isEmpty) {
             model.refreshLockStatus()
             if case .on(let id) = model.lockStatus { choice = id } else { choice = model.current?.id ?? model.wallpapers.first?.id }
         }

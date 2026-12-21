@@ -153,8 +153,11 @@ public struct LockScreen: Sendable {
             process.arguments = ["-KILL", "-u", NSUserName(), name]
             process.standardError = FileHandle.nullDevice
             process.standardOutput = FileHandle.nullDevice
-            try? process.run()
-            process.waitUntilExit()
+            // waitUntilExit() can miss the end of a very short process and wait forever.
+            let done = DispatchSemaphore(value: 0)
+            process.terminationHandler = { _ in done.signal() }
+            guard (try? process.run()) != nil else { continue }
+            _ = done.wait(timeout: .now() + 5)
         }
     }
 

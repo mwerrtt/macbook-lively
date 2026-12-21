@@ -87,6 +87,9 @@ final class CommandRunner: @unchecked Sendable {
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = output
         process.standardError = errors
+        // waitUntilExit() can miss the end of a very short process and wait forever.
+        let (exited, exit) = AsyncStream<Void>.makeStream()
+        process.terminationHandler = { _ in exit.finish() }
 
         let (data, errorText): (Data, String) = try await withTaskCancellationHandler {
             try lock.withLock {
@@ -102,7 +105,7 @@ final class CommandRunner: @unchecked Sendable {
                 if process.isRunning { process.terminate() }
             }
         }
-        process.waitUntilExit()
+        for await _ in exited {}
         try Task.checkCancellation()
         guard process.terminationStatus == 0 else {
             let line = errorText.split(whereSeparator: \.isNewline).last { $0.hasPrefix("ERROR:") } ?? errorText.split(whereSeparator: \.isNewline).last
