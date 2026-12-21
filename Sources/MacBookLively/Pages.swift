@@ -13,7 +13,7 @@ private extension View {
 struct YouTubeSheet: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("youtubeHeight") private var maxHeight = 1440
+    @AppStorage("youtubeHeight") private var resolution = 1440
     @State private var text = ""
     @State private var info: YouTubeInfo?
     @State private var error: String?
@@ -23,7 +23,6 @@ struct YouTubeSheet: View {
     @State private var length = 60.0
 
     private var link: YouTubeLink? { YouTubeLink(text) }
-    private var heights: [Int] { VideoTools.canPlayAV1 ? [1080, 1440, 2160] : [1080] }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -37,12 +36,6 @@ struct YouTubeSheet: View {
                     .onChange(of: text) { info = nil; error = nil }
                 Button(L("Find", "Bul"), action: find).disabled(link == nil || lookup != nil)
             }
-            Picker(L("Highest quality", "En yüksek kalite"), selection: $maxHeight) {
-                ForEach(heights, id: \.self) { Text($0 == 2160 ? "4K" : "\($0)p").tag($0) }
-            }
-            .pickerStyle(.segmented).disabled(lookup != nil)
-            .onChange(of: maxHeight) { if info != nil { find() } }
-
             if lookup != nil {
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
@@ -67,18 +60,25 @@ struct YouTubeSheet: View {
         .padding(24)
         .frame(width: 520)
         .onAppear {
-            if !heights.contains(maxHeight) { maxHeight = heights.last! }
             if let copied = NSPasteboard.general.string(forType: .string), YouTubeLink(copied) != nil { text = copied }
         }
         .onDisappear { lookup?.cancel() }
     }
 
     private func details(_ info: YouTubeInfo) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let chosen = info.option(closestTo: resolution)
+        return VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(info.title).font(.headline).lineLimit(2)
-                Text([info.channel, time(info.duration), "\(info.width) × \(info.height)", info.approximateBytes?.formatted(.byteCount(style: .file))].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "  ·  "))
+                Text([info.channel, time(info.duration), chosen.map { "\($0.width) × \($0.height)" } ?? ""].filter { !$0.isEmpty }.joined(separator: "  ·  "))
                     .font(.subheadline).foregroundStyle(.secondary)
+            }
+            // The remembered choice stays as it is when this video doesn't offer it.
+            Picker(L("Quality", "Kalite"), selection: Binding(get: { chosen?.resolution ?? 0 }, set: { resolution = $0 })) {
+                ForEach(info.options) { option in
+                    let size = option.approximateBytes(of: downloaded(option, info), in: info.duration)?.formatted(.byteCount(style: .file))
+                    Text([option.name, size].compactMap { $0 }.joined(separator: "  ·  ")).tag(option.resolution)
+                }
             }
             if info.duration > 10 {
                 Toggle(L("Keep only a part", "Yalnızca bir bölümünü al"), isOn: $clips)
@@ -90,7 +90,9 @@ struct YouTubeSheet: View {
                     Picker(L("Length", "Uzunluk"), selection: $length) {
                         ForEach([15.0, 30, 60, 180, 600], id: \.self) { Text(time($0)).tag($0) }
                     }
-                    Text(downloadNote(info)).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text(chosen?.stream == nil
+                        ? L("This video can only be downloaded whole; the rest is removed afterwards.", "Bu video yalnızca bütün olarak indirilebiliyor; kalanı sonra silinir.")
+                        : L("Only this part is downloaded.", "Yalnızca bu bölüm indirilir.")).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -99,13 +101,9 @@ struct YouTubeSheet: View {
         .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
     }
 
-    private func downloadNote(_ info: YouTubeInfo) -> String {
-        if let part = info.approximateBytes(of: length) {
-            let size = part.formatted(.byteCount(style: .file))
-            return L("Only this part is downloaded, about \(size).", "Yalnızca bu bölüm indirilir, yaklaşık \(size).")
-        }
-        if info.stream != nil { return L("Only this part is downloaded.", "Yalnızca bu bölüm indirilir.") }
-        return L("This video can only be downloaded whole; the rest is removed afterwards.", "Bu video yalnızca bütün olarak indirilebiliyor; kalanı sonra silinir.")
+    /// How many seconds of the video have to be fetched.
+    private func downloaded(_ option: YouTubeOption, _ info: YouTubeInfo) -> Double {
+        clips && info.duration > 10 && option.stream != nil ? length : info.duration
     }
 
     private func time(_ seconds: Double) -> String {
@@ -119,7 +117,7 @@ struct YouTubeSheet: View {
         error = nil
         lookup = Task {
             do {
-                let found = try await model.youtube.info(link, maxHeight: maxHeight)
+                let found = try await model.youtube.info(link)
                 guard !Task.isCancelled else { return }
                 info = found
                 start = 0
@@ -133,9 +131,9 @@ struct YouTubeSheet: View {
     }
 
     private func add() {
-        guard let link, let info else { return }
+        guard let link, let info, let option = info.option(closestTo: resolution) else { return }
         let range = clips && info.duration > 10 ? start...min(start + length, info.duration) : nil
-        model.importYouTube(link, info: info, maxHeight: maxHeight, clip: range)
+        model.importYouTube(link, title: info.title, option, clip: range)
         dismiss()
     }
 }
@@ -258,11 +256,11 @@ struct SettingsPage: View {
                 Text(L("The wallpaper always pauses while the display is locked or asleep.", "Ekran kilitliyken ya da uykudayken duvar kağıdı her zaman durur.")).footnote()
             }
             Section {
-                Picker(L("Quality of added videos", "Eklenen videoların kalitesi"), selection: $model.importQuality) {
+                Picker(L("Quality of added files", "Eklenen dosyaların kalitesi"), selection: $model.importQuality) {
                     ForEach(VideoQuality.allCases) { Text($0.label).tag($0) }
                 }
             } header: { Text(L("Adding videos", "Video ekleme")) } footer: {
-                Text(L("Lower settings re-encode new videos once so they need less power every time they play.", "Düşük ayarlar yeni videoları bir kez yeniden kodlar; böylece her oynatmada daha az güç harcanır.")).footnote()
+                Text(L("Lower settings re-encode new videos once so they need less power every time they play. For YouTube videos, you pick the quality when you add them.", "Düşük ayarlar yeni videoları bir kez yeniden kodlar; böylece her oynatmada daha az güç harcanır. YouTube videolarında kaliteyi eklerken seçersin.")).footnote()
             }
             Section(L("General", "Genel")) {
                 Picker(selection: $model.language) {

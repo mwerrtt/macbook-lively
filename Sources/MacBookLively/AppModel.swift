@@ -185,27 +185,28 @@ import SwiftUI
             defer { try? FileManager.default.removeItem(at: staged) }
             update(job, stage: L("Copying", "Kopyalanıyor"), fraction: nil)
             try await Task.detached { try FileManager.default.copyItem(at: source, to: staged) }.value
-            try await finish(job, staged: staged, title: title, source: .file, clip: nil)
+            try await finish(job, staged: staged, title: title, source: .file, clip: nil, quality: importQuality)
         }
     }
 
-    func importYouTube(_ link: YouTubeLink, info: YouTubeInfo, maxHeight: Int, clip: ClosedRange<Double>?) {
-        startJob(title: info.title) { [self] job in
+    func importYouTube(_ link: YouTubeLink, title: String, _ option: YouTubeOption, clip: ClosedRange<Double>?) {
+        startJob(title: title) { [self] job in
             update(job, stage: L("Downloading", "İndiriliyor"), fraction: 0)
             let staged = files.videos.appendingPathComponent("import-\(UUID().uuidString).mp4")
             defer { try? FileManager.default.removeItem(at: staged) }
             let report: @MainActor (Double) -> Void = { self.update(job, stage: L("Downloading", "İndiriliyor"), fraction: $0) }
             var clip = clip
-            if let wanted = clip, let inside = try await youtube.downloadPart(link, info: info, clip: wanted, to: staged, maxHeight: maxHeight, progress: report) {
+            if let wanted = clip, let inside = try await youtube.downloadPart(link, option, clip: wanted, to: staged, progress: report) {
                 clip = inside
             } else {
-                try await youtube.download(link, to: staged, maxHeight: maxHeight, progress: report)
+                try await youtube.download(link, option, to: staged, progress: report)
             }
-            try await finish(job, staged: staged, title: info.title, source: .youtube(url: link.url.absoluteString), clip: clip)
+            // The resolution was picked for this video, so it is kept as it is.
+            try await finish(job, staged: staged, title: title, source: .youtube(url: link.url.absoluteString), clip: clip, quality: .original)
         }
     }
 
-    private func finish(_ job: UUID, staged: URL, title: String, source: Wallpaper.Source, clip: ClosedRange<Double>?) async throws {
+    private func finish(_ job: UUID, staged: URL, title: String, source: Wallpaper.Source, clip: ClosedRange<Double>?, quality: VideoQuality) async throws {
         let id = UUID()
         var facts = try await VideoTools.facts(staged)
         var clip = clip
@@ -217,12 +218,12 @@ import SwiftUI
                 clip = real
             }
         }
-        let convert = VideoTools.needsWork(facts, quality: importQuality, clip: clip)
+        let convert = VideoTools.needsWork(facts, quality: quality, clip: clip)
         let target = files.videos.appendingPathComponent("\(id.uuidString).\(convert ? "mp4" : staged.pathExtension.lowercased())")
         do {
             if convert {
                 update(job, stage: L("Optimizing", "İyileştiriliyor"), fraction: 0)
-                try await VideoTools.convert(staged, to: target, quality: importQuality, clip: clip) { self.update(job, stage: L("Optimizing", "İyileştiriliyor"), fraction: $0) }
+                try await VideoTools.convert(staged, to: target, quality: quality, clip: clip) { self.update(job, stage: L("Optimizing", "İyileştiriliyor"), fraction: $0) }
                 facts = try await VideoTools.facts(target)
             } else {
                 try FileManager.default.moveItem(at: staged, to: target)

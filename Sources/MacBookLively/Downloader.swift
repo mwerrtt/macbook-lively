@@ -156,23 +156,24 @@ struct CommandFailure: LocalizedError {
 struct YouTubeDownloader {
     let tools: DownloaderTools
 
-    func info(_ link: YouTubeLink, maxHeight: Int) async throws -> YouTubeInfo {
+    func info(_ link: YouTubeLink) async throws -> YouTubeInfo {
         try await tools.prepare()
-        let data = try await CommandRunner().run(tools.ytdlp, YouTubeCommand.info(link, maxHeight: maxHeight, allowAV1: VideoTools.canPlayAV1, deno: tools.deno.path))
-        guard let info = YouTubeInfo(json: data) else { throw UserMessage(L("YouTube sent an unexpected answer.", "YouTube beklenmeyen bir yanıt verdi.")) }
+        let data = try await CommandRunner().run(tools.ytdlp, YouTubeCommand.info(link, deno: tools.deno.path))
+        guard let info = YouTubeInfo(json: data, allowAV1: VideoTools.canPlayAV1) else { throw UserMessage(L("YouTube sent an unexpected answer.", "YouTube beklenmeyen bir yanıt verdi.")) }
         if info.isLive { throw UserMessage(L("Live streams can't be used as wallpapers.", "Canlı yayınlar duvar kağıdı olarak kullanılamaz.")) }
+        if info.options.isEmpty { throw CommandFailure(text: "requested format") }
         return info
     }
 
     /// Fetches only the pieces that hold `clip`. Returns where the clip lies inside the new file,
     /// or nil when this video can only be fetched whole.
-    func downloadPart(_ link: YouTubeLink, info: YouTubeInfo, clip: ClosedRange<Double>, to file: URL, maxHeight: Int,
+    func downloadPart(_ link: YouTubeLink, _ option: YouTubeOption, clip: ClosedRange<Double>, to file: URL,
                       progress: @escaping @MainActor (Double) -> Void) async throws -> ClosedRange<Double>? {
         do {
-            return try await fetchPart(info, clip: clip, to: file, progress: progress)
+            return try await fetchPart(option, clip: clip, to: file, progress: progress)
         } catch is ExpiredLink {
             // Links stop working after a while, so ask for a new one once.
-            let fresh = try await self.info(link, maxHeight: maxHeight)
+            guard let fresh = try await info(link).option(closestTo: option.resolution) else { return nil }
             do { return try await fetchPart(fresh, clip: clip, to: file, progress: progress) } catch is ExpiredLink {
                 throw UserMessage(L("YouTube refused the download. Try again later.", "YouTube indirmeyi reddetti. Daha sonra tekrar dene."))
             }
@@ -181,10 +182,10 @@ struct YouTubeDownloader {
 
     private struct ExpiredLink: Error {}
 
-    private func fetchPart(_ info: YouTubeInfo, clip: ClosedRange<Double>, to file: URL, progress: @escaping @MainActor (Double) -> Void) async throws -> ClosedRange<Double>? {
-        guard let stream = info.stream else { return nil }
+    private func fetchPart(_ option: YouTubeOption, clip: ClosedRange<Double>, to file: URL, progress: @escaping @MainActor (Double) -> Void) async throws -> ClosedRange<Double>? {
+        guard let stream = option.stream else { return nil }
         // The index of a three-hour video takes about 20 KB.
-        guard let video = FragmentedMP4(start: try await bytes(0..<1 << 20, of: stream, info.userAgent, exact: false)) else { return nil }
+        guard let video = FragmentedMP4(start: try await bytes(0..<1 << 20, of: stream, option.userAgent, exact: false)) else { return nil }
         guard let pieces = video.covering(clip), let first = pieces.first, let last = pieces.last else {
             throw UserMessage(L("The start time is past the end of the video.", "Başlangıç zamanı videonun sonundan ileride."))
         }
@@ -197,7 +198,7 @@ struct YouTubeDownloader {
             var position = all.lowerBound
             while position < all.upperBound {
                 let end = min(position + 4 << 20, all.upperBound)
-                try handle.write(contentsOf: try await bytes(position..<end, of: stream, info.userAgent, exact: true))
+                try handle.write(contentsOf: try await bytes(position..<end, of: stream, option.userAgent, exact: true))
                 position = end
                 await progress(Double(position - all.lowerBound) / Double(all.count))
             }
@@ -228,9 +229,9 @@ struct YouTubeDownloader {
         throw CancellationError()
     }
 
-    func download(_ link: YouTubeLink, to file: URL, maxHeight: Int, progress: @escaping @MainActor (Double) -> Void) async throws {
+    func download(_ link: YouTubeLink, _ option: YouTubeOption, to file: URL, progress: @escaping @MainActor (Double) -> Void) async throws {
         try await tools.prepare()
-        _ = try await CommandRunner().run(tools.ytdlp, YouTubeCommand.download(link, to: file.path, maxHeight: maxHeight, allowAV1: VideoTools.canPlayAV1, deno: tools.deno.path)) { line in
+        _ = try await CommandRunner().run(tools.ytdlp, YouTubeCommand.download(link, option, to: file.path, deno: tools.deno.path)) { line in
             if let value = YouTubeCommand.progress(from: line) { Task { @MainActor in progress(value) } }
         }
     }

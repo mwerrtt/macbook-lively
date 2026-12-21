@@ -164,15 +164,45 @@ final class LockScreenTests: XCTestCase {
     }
 }
 
-final class YouTubePartTests: XCTestCase {
-    func testPartSizeNeedsASeekableStream() throws {
-        let dash = #"{"title":"T","duration":100,"filesize":1000,"container":"mp4_dash","protocol":"https","url":"https://example.com/v","http_headers":{"User-Agent":"UA"}}"#
-        let info = try XCTUnwrap(YouTubeInfo(json: Data(dash.utf8)))
-        XCTAssertEqual(info.approximateBytes(of: 10), 100)
-        XCTAssertEqual(info.approximateBytes(of: 500), 1000)
-        XCTAssertEqual(info.userAgent, "UA")
-        let plain = try XCTUnwrap(YouTubeInfo(json: Data(#"{"title":"T","duration":100,"filesize":1000,"protocol":"https","url":"https://example.com/v"}"#.utf8)))
-        XCTAssertNil(plain.approximateBytes(of: 10))
+final class YouTubeOptionTests: XCTestCase {
+    private func info(_ formats: [[String: Any]], allowAV1: Bool = true) throws -> YouTubeInfo {
+        try XCTUnwrap(YouTubeInfo(json: JSONSerialization.data(withJSONObject: ["title": "T", "duration": 100, "formats": formats]), allowAV1: allowAV1))
+    }
+    private func format(_ id: String, _ width: Int, _ height: Int, _ codec: String, fps: Int = 30, _ extra: [String: Any] = [:]) -> [String: Any] {
+        ["format_id": id, "ext": "mp4", "protocol": "https", "container": "mp4_dash", "url": "https://example.com/\(id)", "width": width, "height": height,
+         "fps": fps, "vcodec": codec, "dynamic_range": "SDR", "filesize": 1000, "http_headers": ["User-Agent": "UA"]].merging(extra) { $1 }
+    }
+
+    func testListsEachResolutionOnceWithTheBestVersion() throws {
+        let formats = [
+            format("160", 256, 144, "avc1.4D400C"),
+            format("137", 1920, 1080, "avc1.640028"), format("399", 1920, 1080, "av01.0.08M.08"),
+            format("614", 1920, 1080, "avc1.640028", fps: 60, ["protocol": "m3u8_native", "container": NSNull()]),
+            format("401", 3840, 2160, "av01.0.12M.08", fps: 60), format("313", 3840, 2160, "vp9", ["ext": "webm"]),
+            format("701", 3840, 2160, "av01.0.12M.10", fps: 60, ["dynamic_range": "HDR10"]),
+            format("audio", 0, 0, "none"),
+        ]
+        let all = try info(formats)
+        XCTAssertEqual(all.options.map(\.name), ["2160p60 4K", "1080p HD", "144p"])
+        XCTAssertEqual(all.options.map(\.formatID), ["401", "399", "160"])
+        XCTAssertEqual(all.options[0].userAgent, "UA")
+        XCTAssertEqual(try info(formats, allowAV1: false).options.map(\.formatID), ["137", "160"])
+        XCTAssertEqual(all.option(closestTo: 1440)?.resolution, 1080)
+        XCTAssertEqual(all.option(closestTo: 100)?.resolution, 144)
+        XCTAssertNil(try info([]).option(closestTo: 1080))
+    }
+
+    func testNamesUprightAndWideVideosLikeYouTube() throws {
+        XCTAssertEqual(try info([format("1", 1080, 1920, "avc1")]).options[0].name, "1080p HD")
+        XCTAssertEqual(try info([format("1", 3840, 1608, "av01", ["format_note": "2160p"])]).options[0].name, "2160p 4K")
+    }
+
+    func testSizes() throws {
+        let option = try info([format("1", 1920, 1080, "avc1")]).options[0]
+        XCTAssertEqual(option.approximateBytes(of: 10, in: 100), 100)
+        XCTAssertEqual(option.approximateBytes(of: 500, in: 100), 1000)
+        XCTAssertNil(option.approximateBytes(of: 10, in: 0))
+        XCTAssertNil(try info([format("18", 640, 360, "avc1", ["container": NSNull()])]).options[0].stream)
     }
 }
 
