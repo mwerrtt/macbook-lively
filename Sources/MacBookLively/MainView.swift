@@ -32,11 +32,8 @@ struct MainView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(Page.allCases, selection: Binding(get: { page }, set: { page = $0 ?? .library })) { page in
-                Label(page.title, systemImage: page.symbol).tag(page)
-            }
-            .navigationSplitViewColumnWidth(min: 190, ideal: 210, max: 260)
-            .safeAreaInset(edge: .bottom) { JobList().padding(12) }
+            Sidebar(page: $page)
+                .navigationSplitViewColumnWidth(min: 215, ideal: 230, max: 280)
         } detail: {
             Group {
                 switch page {
@@ -68,6 +65,105 @@ struct MainView: View {
         .alert("MacBook Lively", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {
             Button(L("OK", "Tamam")) {}
         } message: { Text(model.message ?? "") }
+    }
+}
+
+// MARK: Sidebar
+
+private struct Sidebar: View {
+    @Binding var page: Page
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 4) {
+                header(L("Wallpapers", "Duvar kağıtları"))
+                ForEach([Page.library, .displays, .lockScreen]) { SidebarRow(page: $0, selection: $page) }
+                header(L("App", "Uygulama")).padding(.top, 18)
+                SidebarRow(page: .settings, selection: $page)
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 10)
+        }
+        .focusable()
+        .focusEffectDisabled()
+        .onMoveCommand { direction in
+            let step = direction == .down ? 1 : direction == .up ? -1 : 0
+            let index = (Page.allCases.firstIndex(of: page) ?? 0) + step
+            if Page.allCases.indices.contains(index) { page = Page.allCases[index] }
+        }
+        .safeAreaInset(edge: .bottom) {
+            VStack(spacing: 8) {
+                JobList()
+                NowPlaying()
+            }
+            .padding(12)
+        }
+    }
+
+    private func header(_ title: String) -> some View {
+        Text(title).font(.subheadline).foregroundStyle(.secondary)
+            .padding(.horizontal, 10).padding(.bottom, 4)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+private struct SidebarRow: View {
+    let page: Page
+    @Binding var selection: Page
+    @State private var hovering = false
+
+    private static let coral = Color(red: 0.94, green: 0.60, blue: 0.48)
+
+    var body: some View {
+        let selected = selection == page
+        Button { selection = page } label: {
+            HStack(spacing: 10) {
+                // A fixed width lines the titles up, however wide the symbol is.
+                Image(systemName: page.symbol).font(.system(size: 15)).foregroundStyle(Self.coral).frame(width: 24)
+                Text(page.title).font(.system(size: 14, weight: selected ? .medium : .regular)).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 36)
+            .background(selected ? Self.coral.opacity(0.2) : .white.opacity(hovering ? 0.06 : 0), in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// What is on the desktop now, with a pause button that is reachable from every page.
+private struct NowPlaying: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        if let current = model.current {
+            let status = model.pauseReason?.label ?? L("Playing", "Oynuyor")
+            let action = model.userPaused ? L("Resume", "Devam et") : L("Pause", "Duraklat")
+            HStack(spacing: 10) {
+                Color.clear.frame(width: 48, height: 30)
+                    .overlay { Thumbnail(url: model.thumbnailURL(current)) }
+                    .clipShape(RoundedRectangle(cornerRadius: 5))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(current.title).font(.callout.weight(.medium)).lineLimit(1)
+                    Text(status).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+                .help("\(current.title)\n\(status)")
+                Spacer(minLength: 0)
+                Button { model.userPaused.toggle() } label: {
+                    Image(systemName: model.userPaused ? "play.fill" : "pause.fill")
+                        .font(.system(size: 14)).frame(width: 28, height: 28).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(action)
+                .accessibilityLabel(action)
+            }
+            .padding(10)
+            .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
+        }
     }
 }
 
