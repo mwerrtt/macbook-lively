@@ -48,7 +48,7 @@ Videos are decoded by the Mac's media hardware, and displays that show the same 
 
 ## Install
 
-1. Download **[MacBook-Lively-1.0.1.zip](https://github.com/mwerrtt/macbook-lively/releases/download/v1.0.1/MacBook-Lively-1.0.1.zip)** and unzip it. You need macOS 14 or later.
+1. Download **[MacBook-Lively-1.1.0.zip](https://github.com/mwerrtt/macbook-lively/releases/download/v1.1.0/MacBook-Lively-1.1.0.zip)** and unzip it. You need macOS 14 or later.
 2. Drag **MacBook Lively** into your Applications folder and open it.
 3. macOS blocks the first launch, because the app isn't signed with a paid Apple developer certificate. Open **System Settings > Privacy & Security**, scroll down and click **Open Anyway**. You only do this once.
 

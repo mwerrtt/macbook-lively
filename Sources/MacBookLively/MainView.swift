@@ -33,7 +33,7 @@ struct MainView: View {
     var body: some View {
         NavigationSplitView {
             Sidebar(page: $page)
-                .navigationSplitViewColumnWidth(min: 215, ideal: 230, max: 280)
+                .navigationSplitViewColumnWidth(min: 232, ideal: 236, max: 290)
         } detail: {
             Group {
                 switch page {
@@ -142,20 +142,21 @@ private struct NowPlaying: View {
         if let current = model.current {
             let status = model.pauseReason?.label ?? L("Playing", "Oynuyor")
             let action = model.userPaused ? L("Resume", "Devam et") : L("Pause", "Duraklat")
-            HStack(spacing: 10) {
-                Color.clear.frame(width: 48, height: 30)
+            HStack(spacing: 8) {
+                Color.clear.frame(width: 46, height: 30)
                     .overlay { Thumbnail(url: model.thumbnailURL(current)) }
                     .clipShape(RoundedRectangle(cornerRadius: 5))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(current.title).font(.callout.weight(.medium)).lineLimit(1)
-                    Text(status).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    // Short here; the tooltip gives the reason.
+                    Text(model.pauseReason == nil ? status : L("Paused", "Duraklatıldı")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .help("\(current.title)\n\(status)")
-                Spacer(minLength: 0)
                 Button { model.userPaused.toggle() } label: {
                     Image(systemName: model.userPaused ? "play.fill" : "pause.fill")
-                        .font(.system(size: 14)).frame(width: 28, height: 28).contentShape(Rectangle())
+                        .font(.system(size: 14)).frame(width: 24, height: 28).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(action)
