@@ -24,6 +24,7 @@ import SwiftUI
     @Published private(set) var jobs: [Job] = []
     @Published private(set) var lockStatus: LockStatus = .off
     @Published private(set) var isUpdatingLockScreen = false
+    @Published private(set) var thumbnailRevision = 0
     @Published var message: String?
     @Published var userPaused = false { didSet { settingsChanged() } }
 
@@ -222,7 +223,7 @@ import SwiftUI
     private func makeMissingThumbnails() async {
         for wallpaper in wallpapers where !FileManager.default.fileExists(atPath: thumbnailURL(wallpaper).path) {
             try? await VideoTools.writeThumbnail(of: videoURL(wallpaper), to: thumbnailURL(wallpaper))
-            objectWillChange.send()
+            thumbnailRevision += 1
         }
     }
 

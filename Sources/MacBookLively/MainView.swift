@@ -137,7 +137,7 @@ private struct Hero: View {
     var body: some View {
         ZStack(alignment: .bottomLeading) {
             if let current = model.current {
-                VideoPreview(url: model.videoURL(current), playing: model.pauseReason == nil).id(current.id)
+                VideoPreview(url: model.videoURL(current), playing: !model.userPaused).id(current.id)
             } else {
                 Rectangle().fill(.quaternary)
             }
@@ -247,12 +247,21 @@ private struct WallpaperCard: View {
 }
 
 struct Thumbnail: View {
+    @EnvironmentObject private var model: AppModel
     let url: URL
+    @State private var image: NSImage?
+
+    private struct Key: Equatable { var url: URL, revision: Int }
+
     var body: some View {
-        if let image = NSImage(contentsOf: url) {
-            Image(nsImage: image).resizable().scaledToFill()
-        } else {
+        ZStack {
             Rectangle().fill(.quaternary)
+            if let image { Image(nsImage: image).resizable().scaledToFill() }
+        }
+        .task(id: Key(url: url, revision: model.thumbnailRevision)) {
+            let url = url
+            let data = await Task.detached { try? Data(contentsOf: url) }.value
+            if !Task.isCancelled { image = data.flatMap(NSImage.init(data:)) }
         }
     }
 }
@@ -264,6 +273,9 @@ struct VideoPreview: NSViewRepresentable {
     @MainActor final class Holder: NSView {
         let loop: LoopPlayer
         private let playerLayer: AVPlayerLayer
+        private var token: NSObjectProtocol?
+        var wantsPlaying = false { didSet { sync() } }
+
         init(url: URL) {
             loop = LoopPlayer(url: url)
             playerLayer = AVPlayerLayer(player: loop.player)
@@ -274,8 +286,30 @@ struct VideoPreview: NSViewRepresentable {
         }
         required init?(coder: NSCoder) { fatalError() }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            stopWatching()
+            if let window {
+                token = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.sync() }
+                }
+            }
+            sync()
+        }
+
+        /// Previews cost nothing while their window is closed, minimized or hidden behind others.
+        private func sync() { loop.set(playing: wantsPlaying && window?.occlusionState.contains(.visible) == true, speed: 1) }
+
+        func stopWatching() {
+            if let token { NotificationCenter.default.removeObserver(token) }
+            token = nil
+        }
     }
     func makeNSView(context: Context) -> Holder { Holder(url: url) }
-    func updateNSView(_ view: Holder, context: Context) { view.loop.set(playing: playing, speed: 1) }
-    static func dismantleNSView(_ view: Holder, coordinator: ()) { view.loop.stop() }
+    func updateNSView(_ view: Holder, context: Context) { view.wantsPlaying = playing }
+    static func dismantleNSView(_ view: Holder, coordinator: ()) {
+        view.stopWatching()
+        view.loop.stop()
+    }
 }

@@ -1,6 +1,13 @@
 import LivelyCore
 import SwiftUI
 
+private extension View {
+    /// Section footers read as plain left-aligned text, also over several lines.
+    func footnote() -> some View {
+        foregroundStyle(.secondary).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 // MARK: YouTube
 
 struct YouTubeSheet: View {
@@ -155,7 +162,7 @@ struct DisplaysPage: View {
                     .padding(.vertical, 4)
                 }
             } header: { Text(L("Displays", "Ekranlar")) } footer: {
-                Text(L("Displays that share a wallpaper also share the work, so a second display costs almost nothing extra.", "Aynı duvar kağıdını gösteren ekranlar işi de paylaşır, bu yüzden ikinci ekranın ek yükü çok azdır.")).foregroundStyle(.secondary)
+                Text(L("Displays that share a wallpaper also share the work, so a second display costs almost nothing extra.", "Aynı duvar kağıdını gösteren ekranlar işi de paylaşır, bu yüzden ikinci ekranın ek yükü çok azdır.")).footnote()
             }
             Section(L("Picture", "Görüntü")) {
                 Toggle(L("Fill the screen (crops the edges if needed)", "Ekranı doldur (gerekirse kenarları kırpar)"), isOn: $model.fillScreen)
@@ -192,7 +199,7 @@ struct LockScreenPage: View {
                     ForEach(model.wallpapers) { Text($0.title).tag(UUID?.some($0.id)) }
                 }
                 HStack {
-                    Label(status.text, systemImage: status.symbol).foregroundStyle(.secondary)
+                    Label(status.text, systemImage: status.symbol).foregroundStyle(.secondary).lineLimit(1)
                     Spacer()
                     if case .on = model.lockStatus { Button(L("Restore previous", "Öncekini geri yükle")) { model.restoreLockScreen() } }
                     Button(L("Use on lock screen", "Kilit ekranında kullan")) { if let shown { model.useOnLockScreen(shown) } }
@@ -201,7 +208,7 @@ struct LockScreenPage: View {
             } footer: {
                 Text(L("macOS only lets its own wallpapers move on the lock screen, so MacBook Lively adds your video to the system's list and selects it. This replaces your current macOS wallpaper on every desktop; you can restore it here at any time.",
                        "macOS kilit ekranında yalnızca kendi duvar kağıtlarının hareket etmesine izin verir. Bu yüzden MacBook Lively videonu sistemin listesine ekleyip seçer. Bu işlem tüm masaüstlerindeki mevcut macOS duvar kağıdının yerine geçer; istediğin zaman buradan geri yükleyebilirsin."))
-                    .foregroundStyle(.secondary)
+                    .footnote()
             }
         }
         .formStyle(.grouped)
@@ -238,14 +245,14 @@ struct SettingsPage: View {
                 Toggle(L("Pause in Low Power Mode", "Düşük Güç Modu'nda durdur"), isOn: $model.pauseInLowPower)
                 Toggle(L("Pause when the Mac gets hot", "Mac ısındığında durdur"), isOn: $model.pauseWhenHot)
             } header: { Text(L("Save power", "Tasarruf")) } footer: {
-                Text(L("The wallpaper always pauses while the display is locked or asleep.", "Ekran kilitliyken ya da uykudayken duvar kağıdı her zaman durur.")).foregroundStyle(.secondary)
+                Text(L("The wallpaper always pauses while the display is locked or asleep.", "Ekran kilitliyken ya da uykudayken duvar kağıdı her zaman durur.")).footnote()
             }
             Section {
                 Picker(L("Quality of added videos", "Eklenen videoların kalitesi"), selection: $model.importQuality) {
                     ForEach(VideoQuality.allCases) { Text($0.label).tag($0) }
                 }
             } header: { Text(L("Adding videos", "Video ekleme")) } footer: {
-                Text(L("Lower settings re-encode new videos once so they need less power every time they play.", "Düşük ayarlar yeni videoları bir kez yeniden kodlar; böylece her oynatmada daha az güç harcanır.")).foregroundStyle(.secondary)
+                Text(L("Lower settings re-encode new videos once so they need less power every time they play.", "Düşük ayarlar yeni videoları bir kez yeniden kodlar; böylece her oynatmada daha az güç harcanır.")).footnote()
             }
             Section(L("General", "Genel")) {
                 Toggle(L("Open at login", "Oturum açılınca başlat"), isOn: Binding(get: { model.launchesAtLogin }, set: { model.launchesAtLogin = $0 }))
