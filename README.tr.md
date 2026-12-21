@@ -16,7 +16,7 @@
 
 - **Masaüstünü canlandırır.** Seçtiğin video tüm ekranlarda ve tüm masaüstü alanlarında, simgelerinin arkasında oynar.
 - **Kilit ekranını canlandırır.** Tek tıkla videonu macOS'in hareketli duvar kağıtlarına ekler, tek tıkla eskisini geri getirir.
-- **YouTube'dan ekler.** Bağlantıyı yapıştır, kaliteyi seç, videonun tamamını ya da bir bölümünü al.
+- **YouTube'dan ekler.** Bağlantıyı yapıştır, kaliteyi seç, videonun tamamını ya da bir bölümünü al. Kaliteyi sonradan sağ tıkla değiştirebilirsin.
 - **Kendi dosyalarını ekler.** MP4, MOV ve M4V dosyalarını seç ya da pencereye sürükle.
 - **Seni yormaz.** Görünmediği zaman kendiliğinden durur.
 - **Türkçe ve İngilizce.** Sistem dilini izler ya da ayarlardan seçtiğin dili kullanır.

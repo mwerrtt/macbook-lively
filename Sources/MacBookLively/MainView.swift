@@ -289,6 +289,7 @@ private struct WallpaperCard: View {
     let wallpaper: Wallpaper
     @State private var hovering = false
     @State private var renaming = false
+    @State private var changingQuality = false
     @State private var newTitle = ""
 
     var body: some View {
@@ -314,6 +315,7 @@ private struct WallpaperCard: View {
         .onHover { hovering = $0 }
         .help(L("Set as desktop wallpaper", "Masaüstü duvar kağıdı yap"))
         .contextMenu { menu }
+        .sheet(isPresented: $changingQuality) { QualitySheet(wallpaper: wallpaper) }
         .alert(L("Rename", "Yeniden adlandır"), isPresented: $renaming) {
             TextField(L("Name", "Ad"), text: $newTitle)
             Button(L("Save", "Kaydet")) { model.rename(wallpaper, to: newTitle) }
@@ -339,6 +341,7 @@ private struct WallpaperCard: View {
         if !wallpaper.isBuiltIn {
             Divider()
             if case .youtube(let address) = wallpaper.source, let url = URL(string: address) { Link(L("Open on YouTube", "YouTube'da aç"), destination: url) }
+            Button(L("Change quality…", "Kaliteyi değiştir…")) { changingQuality = true }.disabled(model.changing.contains(wallpaper.id))
             Button(L("Rename…", "Yeniden adlandır…")) { newTitle = wallpaper.title; renaming = true }
             Button(L("Show in Finder", "Finder'da göster")) { NSWorkspace.shared.activateFileViewerSelecting([model.videoURL(wallpaper)]) }
             Button(L("Move to Trash", "Çöp Sepeti'ne taşı"), role: .destructive) { model.delete(wallpaper) }

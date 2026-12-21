@@ -18,11 +18,13 @@ public struct Wallpaper: Codable, Identifiable, Hashable, Sendable {
     public var frameRate: Double
     public var byteCount: Int64
     public var addedAt: Date
+    /// Where a YouTube clip starts in the full video. Unknown for videos added before 1.2.0.
+    public var clipStart: Double?
 
     public init(
         id: UUID = UUID(), title: String, source: Source, fileName: String,
         width: Int, height: Int, duration: Double, frameRate: Double,
-        byteCount: Int64, addedAt: Date = Date()
+        byteCount: Int64, addedAt: Date = Date(), clipStart: Double? = nil
     ) {
         self.id = id
         self.title = title
@@ -34,9 +36,18 @@ public struct Wallpaper: Codable, Identifiable, Hashable, Sendable {
         self.frameRate = frameRate
         self.byteCount = byteCount
         self.addedAt = addedAt
+        self.clipStart = clipStart
     }
 
     public var isBuiltIn: Bool { source == .builtIn }
+
+    /// The part of the full YouTube video to fetch again in another quality.
+    public enum Part: Equatable, Sendable { case whole, from(Double), unknown }
+    public func part(ofVideoLasting full: Double) -> Part {
+        // YouTube rounds lengths to whole seconds.
+        if (clipStart ?? 0) == 0, abs(full - duration) < 1.5 { return .whole }
+        return clipStart.map { .from($0) } ?? .unknown
+    }
 
     public var resolutionLabel: String {
         switch min(width, height) {

@@ -170,7 +170,7 @@ final class YouTubeOptionTests: XCTestCase {
     }
     private func format(_ id: String, _ width: Int, _ height: Int, _ codec: String, fps: Int = 30, _ extra: [String: Any] = [:]) -> [String: Any] {
         ["format_id": id, "ext": "mp4", "protocol": "https", "container": "mp4_dash", "url": "https://example.com/\(id)", "width": width, "height": height,
-         "fps": fps, "vcodec": codec, "dynamic_range": "SDR", "filesize": 1000, "http_headers": ["User-Agent": "UA"]].merging(extra) { $1 }
+         "fps": fps, "vcodec": codec, "dynamic_range": "SDR", "filesize": 1000, "available_at": 1000, "http_headers": ["User-Agent": "UA"]].merging(extra) { $1 }
     }
 
     func testListsEachResolutionOnceWithTheBestVersion() throws {
@@ -186,6 +186,7 @@ final class YouTubeOptionTests: XCTestCase {
         XCTAssertEqual(all.options.map(\.name), ["2160p60 4K", "1080p HD", "144p"])
         XCTAssertEqual(all.options.map(\.formatID), ["401", "399", "160"])
         XCTAssertEqual(all.options[0].userAgent, "UA")
+        XCTAssertEqual(all.options[0].availableAt, Date(timeIntervalSince1970: 1000))
         XCTAssertEqual(try info(formats, allowAV1: false).options.map(\.formatID), ["137", "160"])
         XCTAssertEqual(all.option(closestTo: 1440)?.resolution, 1080)
         XCTAssertEqual(all.option(closestTo: 100)?.resolution, 144)
@@ -203,6 +204,23 @@ final class YouTubeOptionTests: XCTestCase {
         XCTAssertEqual(option.approximateBytes(of: 500, in: 100), 1000)
         XCTAssertNil(option.approximateBytes(of: 10, in: 0))
         XCTAssertNil(try info([format("18", 640, 360, "avc1", ["container": NSNull()])]).options[0].stream)
+    }
+}
+
+final class WallpaperPartTests: XCTestCase {
+    private func wallpaper(_ duration: Double, _ start: Double?) -> Wallpaper {
+        Wallpaper(title: "T", source: .youtube(url: "u"), fileName: "f.mp4", width: 1, height: 1, duration: duration, frameRate: 30, byteCount: 1, clipStart: start)
+    }
+    func testKnowsWhichPartToFetchAgain() {
+        XCTAssertEqual(wallpaper(11.27, nil).part(ofVideoLasting: 12), .whole)
+        XCTAssertEqual(wallpaper(11.27, 0).part(ofVideoLasting: 12), .whole)
+        XCTAssertEqual(wallpaper(15, 0).part(ofVideoLasting: 10800), .from(0))
+        XCTAssertEqual(wallpaper(15, 90).part(ofVideoLasting: 10800), .from(90))
+        XCTAssertEqual(wallpaper(15, nil).part(ofVideoLasting: 10800), .unknown)
+    }
+    func testOlderLibrariesStillLoad() throws {
+        let old = #"{"id":"6C697665-6C79-4000-8000-000000000009","title":"T","source":{"file":{}},"fileName":"f","width":1,"height":1,"duration":1,"frameRate":30,"byteCount":1,"addedAt":0}"#
+        XCTAssertNil(try JSONDecoder().decode(Wallpaper.self, from: Data(old.utf8)).clipStart)
     }
 }
 

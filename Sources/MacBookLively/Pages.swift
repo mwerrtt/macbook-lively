@@ -10,6 +10,28 @@ private extension View {
 
 // MARK: YouTube
 
+private func time(_ seconds: Double) -> String {
+    Duration.seconds(seconds.rounded()).formatted(.time(pattern: seconds >= 3600 ? .hourMinuteSecond : .minuteSecond))
+}
+
+/// The resolutions a video is offered in, with what each one downloads.
+private struct YouTubeQualityPicker: View {
+    let info: YouTubeInfo
+    /// Length of the wanted part, nil for the whole video.
+    let clip: Double?
+    @Binding var resolution: Int
+
+    var body: some View {
+        Picker(L("Quality", "Kalite"), selection: Binding(get: { info.option(closestTo: resolution)?.resolution ?? 0 }, set: { resolution = $0 })) {
+            ForEach(info.options) { option in
+                let seconds = option.stream == nil ? info.duration : clip ?? info.duration
+                let size = option.approximateBytes(of: seconds, in: info.duration)?.formatted(.byteCount(style: .file))
+                Text([option.name, size].compactMap { $0 }.joined(separator: "  ·  ")).tag(option.resolution)
+            }
+        }
+    }
+}
+
 struct YouTubeSheet: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
@@ -74,12 +96,7 @@ struct YouTubeSheet: View {
                     .font(.subheadline).foregroundStyle(.secondary)
             }
             // The remembered choice stays as it is when this video doesn't offer it.
-            Picker(L("Quality", "Kalite"), selection: Binding(get: { chosen?.resolution ?? 0 }, set: { resolution = $0 })) {
-                ForEach(info.options) { option in
-                    let size = option.approximateBytes(of: downloaded(option, info), in: info.duration)?.formatted(.byteCount(style: .file))
-                    Text([option.name, size].compactMap { $0 }.joined(separator: "  ·  ")).tag(option.resolution)
-                }
-            }
+            YouTubeQualityPicker(info: info, clip: clips && info.duration > 10 ? length : nil, resolution: $resolution)
             if info.duration > 10 {
                 Toggle(L("Keep only a part", "Yalnızca bir bölümünü al"), isOn: $clips)
                 if clips {
@@ -99,15 +116,6 @@ struct YouTubeSheet: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
-    }
-
-    /// How many seconds of the video have to be fetched.
-    private func downloaded(_ option: YouTubeOption, _ info: YouTubeInfo) -> Double {
-        clips && info.duration > 10 && option.stream != nil ? length : info.duration
-    }
-
-    private func time(_ seconds: Double) -> String {
-        Duration.seconds(seconds.rounded()).formatted(.time(pattern: seconds >= 3600 ? .hourMinuteSecond : .minuteSecond))
     }
 
     private func find() {
@@ -134,6 +142,103 @@ struct YouTubeSheet: View {
         guard let link, let info, let option = info.option(closestTo: resolution) else { return }
         let range = clips && info.duration > 10 ? start...min(start + length, info.duration) : nil
         model.importYouTube(link, title: info.title, option, clip: range)
+        dismiss()
+    }
+}
+
+// MARK: Changing the quality
+
+struct QualitySheet: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    let wallpaper: Wallpaper
+    @State private var resolution = 0
+    @State private var info: YouTubeInfo?
+    @State private var error: String?
+    @State private var start = 0.0
+
+    private var link: YouTubeLink? {
+        if case .youtube(let address) = wallpaper.source { YouTubeLink(address) } else { nil }
+    }
+    private var smaller: [Int] { VideoQuality.resolutions.filter { $0 > 0 && $0 < min(wallpaper.width, wallpaper.height) } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(L("Change quality", "Kaliteyi değiştir")).font(.title2.weight(.semibold))
+                Text(wallpaper.title).lineLimit(2)
+                Text(L("Now: ", "Şu an: ") + [wallpaper.resolutionLabel, "\(wallpaper.width) × \(wallpaper.height)", wallpaper.byteCount.formatted(.byteCount(style: .file))].joined(separator: "  ·  "))
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            if link != nil { youtube } else { file }
+            Text(L("The current video moves to the Trash once the new one is ready.", "Yeni video hazır olunca şimdiki Çöp Sepeti'ne taşınır."))
+                .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button(L("Cancel", "Vazgeç"), role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(L("Change", "Değiştir"), action: change).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(!canChange)
+            }
+        }
+        .padding(24)
+        .frame(width: 520)
+        .onAppear { resolution = link == nil ? smaller.first ?? 0 : min(wallpaper.width, wallpaper.height) }
+        .task {
+            guard let link else { return }
+            do { info = try await model.youtube.info(link) } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+        }
+    }
+
+    @ViewBuilder private var youtube: some View {
+        if let info {
+            let part = wallpaper.part(ofVideoLasting: info.duration)
+            YouTubeQualityPicker(info: info, clip: part == .whole ? nil : wallpaper.duration, resolution: $resolution)
+            if part == .unknown {
+                LabeledContent(L("Start", "Başlangıç")) {
+                    Slider(value: $start, in: 0...max(info.duration - wallpaper.duration, 1))
+                    Text(time(start)).monospacedDigit().frame(width: 60, alignment: .trailing)
+                }
+                Text(L("This part was added before the app remembered where it starts. Set its start in the full video.", "Bu bölüm, uygulama başlangıç yerini kaydetmeye başlamadan önce eklenmiş. Videonun neresinden başladığını seç."))
+                    .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        } else if let error {
+            Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+        } else {
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small)
+                Text(L("Looking up the video…", "Video aranıyor…"))
+            }
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private var file: some View {
+        if smaller.isEmpty {
+            Text(L("This video is already as small as it gets.", "Bu video zaten en küçük çözünürlükte."))
+        } else {
+            Picker(L("Quality", "Kalite"), selection: $resolution) { ForEach(smaller, id: \.self) { Text(YouTubeOption.name($0)).tag($0) } }
+            Text(L("Added files can only be made smaller. For more detail, add the original file again.", "Dosyadan eklenen videolar yalnızca küçültülebilir. Daha fazla ayrıntı için asıl dosyayı yeniden ekle."))
+                .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var canChange: Bool {
+        guard link != nil else { return smaller.contains(resolution) }
+        guard let option = info?.option(closestTo: resolution) else { return false }
+        return option.width != wallpaper.width || option.height != wallpaper.height
+    }
+
+    private func change() {
+        if let link {
+            guard let info, let option = info.option(closestTo: resolution) else { return }
+            let from: Double? = switch wallpaper.part(ofVideoLasting: info.duration) {
+            case .whole: nil
+            case .from(let known): known
+            case .unknown: start
+            }
+            model.changeQuality(of: wallpaper, link, option, clip: from.map { $0...$0 + wallpaper.duration })
+        } else {
+            model.changeQuality(of: wallpaper, to: resolution)
+        }
         dismiss()
     }
 }
@@ -261,7 +366,7 @@ struct SettingsPage: View {
                 }
                 Toggle(L("At most 30 frames per second", "Saniyede en fazla 30 kare"), isOn: $model.fileLimits30)
             } header: { Text(L("Adding videos", "Video ekleme")) } footer: {
-                Text(L("Larger files are converted once when you add them, so they need less power every time they play. Smaller ones stay as they are. For YouTube videos, you pick the quality when you add them.", "Seçtiğinden büyük dosyalar eklenirken bir kez dönüştürülür; böylece her oynatmada daha az güç harcanır. Küçükler olduğu gibi kalır. YouTube videolarında kaliteyi eklerken seçersin.")).footnote()
+                Text(L("Larger files are converted once when you add them, so they need less power every time they play. Smaller ones stay as they are. For YouTube videos, you pick the quality when you add them. To change a video that is already in the library, right-click it.", "Seçtiğinden büyük dosyalar eklenirken bir kez dönüştürülür; böylece her oynatmada daha az güç harcanır. Küçükler olduğu gibi kalır. YouTube videolarında kaliteyi eklerken seçersin. Kütüphanedeki bir videoyu değiştirmek için ona sağ tıkla.")).footnote()
             }
             Section(L("General", "Genel")) {
                 Picker(selection: $model.language) {

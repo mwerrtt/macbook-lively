@@ -184,6 +184,7 @@ struct YouTubeDownloader {
 
     private func fetchPart(_ option: YouTubeOption, clip: ClosedRange<Double>, to file: URL, progress: @escaping @MainActor (Double) -> Void) async throws -> ClosedRange<Double>? {
         guard let stream = option.stream else { return nil }
+        if let wait = option.availableAt?.timeIntervalSinceNow, wait > -1 { try await Task.sleep(for: .seconds(min(wait + 1, 60))) }
         // The index of a three-hour video takes about 20 KB.
         guard let video = FragmentedMP4(start: try await bytes(0..<1 << 20, of: stream, option.userAgent, exact: false)) else { return nil }
         guard let pieces = video.covering(clip), let first = pieces.first, let last = pieces.last else {

@@ -18,7 +18,7 @@
 
 - **Moves your desktop.** Any video plays behind your icons, on every display and every Space.
 - **Moves your lock screen.** One click adds your video to macOS's own moving wallpapers. One click puts the old one back.
-- **Adds videos from YouTube.** Paste a link, pick a quality, and keep the whole video or only a part.
+- **Adds videos from YouTube.** Paste a link, pick a quality, and keep the whole video or only a part. Right-click a video later to change its quality.
 - **Adds your own files.** Choose MP4, MOV or M4V files, or drop them on the window.
 - **Stays out of the way.** It pauses by itself when you can't see it.
 - **Speaks English and Turkish.** It follows your system language, or the one you pick in settings.

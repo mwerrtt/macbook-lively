@@ -49,6 +49,8 @@ public struct YouTubeOption: Equatable, Sendable, Identifiable {
     /// Where the picture is, for fetching only a part of it. Valid for a few hours; nil when only the whole video can be fetched.
     public var stream: URL?
     public var userAgent: String?
+    /// YouTube refuses `stream` until this moment, a few seconds after the lookup.
+    public var availableAt: Date?
 
     public var id: Int { resolution }
     public var name: String {
@@ -77,6 +79,7 @@ public struct YouTubeOption: Equatable, Sendable, Identifiable {
         if format["container"] as? String == "mp4_dash", format["protocol"] as? String == "https",
            let address = format["url"] as? String, let url = URL(string: address), url.scheme == "https" {
             stream = url
+            availableAt = number("available_at").map { Date(timeIntervalSince1970: $0) }
             userAgent = (format["http_headers"] as? [String: String])?["User-Agent"]
         }
     }

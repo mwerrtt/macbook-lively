@@ -25,6 +25,9 @@ import SwiftUI
     @Published private(set) var lockStatus: LockStatus = .off
     @Published private(set) var isUpdatingLockScreen = false
     @Published private(set) var thumbnailRevision = 0
+    /// Wallpapers whose video is being replaced.
+    @Published private(set) var changing: Set<UUID> = []
+    var discard: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
     @Published var message: String?
     @Published var userPaused = false { didSet { settingsChanged() } }
 
@@ -194,24 +197,43 @@ import SwiftUI
 
     func importYouTube(_ link: YouTubeLink, title: String, _ option: YouTubeOption, clip: ClosedRange<Double>?) {
         startJob(title: title) { [self] job in
-            update(job, stage: L("Downloading", "İndiriliyor"), fraction: 0)
             let staged = files.videos.appendingPathComponent("import-\(UUID().uuidString).mp4")
             defer { try? FileManager.default.removeItem(at: staged) }
-            let report: @MainActor (Double) -> Void = { self.update(job, stage: L("Downloading", "İndiriliyor"), fraction: $0) }
-            var clip = clip
-            if let wanted = clip, let inside = try await youtube.downloadPart(link, option, clip: wanted, to: staged, progress: report) {
-                clip = inside
-            } else {
-                try await youtube.download(link, option, to: staged, progress: report)
-            }
+            let inside = try await fetch(job, link, option, clip: clip, to: staged)
             // The resolution was picked for this video, so it is kept as it is.
-            try await finish(job, staged: staged, title: title, source: .youtube(url: link.url.absoluteString), clip: clip, quality: .original)
+            try await finish(job, staged: staged, title: title, source: .youtube(url: link.url.absoluteString), clip: inside, quality: .original, clipStart: clip?.lowerBound ?? 0)
         }
     }
 
-    private func finish(_ job: UUID, staged: URL, title: String, source: Wallpaper.Source, clip: ClosedRange<Double>?, quality: VideoQuality) async throws {
+    /// Returns where the wanted clip lies inside the downloaded file.
+    private func fetch(_ job: UUID, _ link: YouTubeLink, _ option: YouTubeOption, clip: ClosedRange<Double>?, to staged: URL) async throws -> ClosedRange<Double>? {
+        let stage = L("Downloading", "İndiriliyor")
+        update(job, stage: stage, fraction: 0)
+        let report: @MainActor (Double) -> Void = { self.update(job, stage: stage, fraction: $0) }
+        if let clip, let inside = try await youtube.downloadPart(link, option, clip: clip, to: staged, progress: report) { return inside }
+        try await youtube.download(link, option, to: staged, progress: report)
+        return clip
+    }
+
+    private func finish(_ job: UUID, staged: URL, title: String, source: Wallpaper.Source, clip: ClosedRange<Double>?, quality: VideoQuality, clipStart: Double? = nil) async throws {
         let id = UUID()
-        var facts = try await VideoTools.facts(staged)
+        let (video, facts) = try await store(job, staged: staged, name: id, clip: clip, quality: quality)
+        do {
+            let wallpaper = Wallpaper(id: id, title: title, source: source, fileName: video.lastPathComponent, width: facts.width, height: facts.height, duration: facts.duration, frameRate: facts.frameRate, byteCount: facts.byteCount, clipStart: clipStart)
+            try await VideoTools.writeThumbnail(of: video, to: thumbnailURL(wallpaper))
+            try Task.checkCancellation()
+            wallpapers.append(wallpaper)
+            save()
+        } catch {
+            try? FileManager.default.removeItem(at: video)
+            try? FileManager.default.removeItem(at: files.thumbnails.appendingPathComponent("\(id.uuidString).png"))
+            throw error
+        }
+    }
+
+    /// Trims and converts a staged video as needed and gives it its place in the library folder.
+    private func store(_ job: UUID, staged: URL, name: UUID, clip: ClosedRange<Double>?, quality: VideoQuality) async throws -> (URL, VideoFacts) {
+        let facts = try await VideoTools.facts(staged)
         var clip = clip
         if let real = try await VideoTools.excessLengthFix(staged, claimed: facts.duration) {
             if let wanted = clip {
@@ -221,25 +243,74 @@ import SwiftUI
                 clip = real
             }
         }
-        let convert = VideoTools.needsWork(facts, quality: quality, clip: clip)
-        let target = files.videos.appendingPathComponent("\(id.uuidString).\(convert ? "mp4" : staged.pathExtension.lowercased())")
+        if VideoTools.needsWork(facts, quality: quality, clip: clip) { return try await convert(job, staged, name: name, clip: clip, quality: quality) }
+        let target = files.videos.appendingPathComponent("\(name.uuidString).\(staged.pathExtension.lowercased())")
+        try FileManager.default.moveItem(at: staged, to: target)
+        return (target, facts)
+    }
+
+    private func convert(_ job: UUID, _ source: URL, name: UUID, clip: ClosedRange<Double>?, quality: VideoQuality) async throws -> (URL, VideoFacts) {
+        let stage = L("Optimizing", "İyileştiriliyor"), target = files.videos.appendingPathComponent("\(name.uuidString).mp4")
+        update(job, stage: stage, fraction: 0)
         do {
-            if convert {
-                update(job, stage: L("Optimizing", "İyileştiriliyor"), fraction: 0)
-                try await VideoTools.convert(staged, to: target, quality: quality, clip: clip) { self.update(job, stage: L("Optimizing", "İyileştiriliyor"), fraction: $0) }
-                facts = try await VideoTools.facts(target)
-            } else {
-                try FileManager.default.moveItem(at: staged, to: target)
-            }
-            let wallpaper = Wallpaper(id: id, title: title, source: source, fileName: target.lastPathComponent, width: facts.width, height: facts.height, duration: facts.duration, frameRate: facts.frameRate, byteCount: facts.byteCount)
-            try await VideoTools.writeThumbnail(of: target, to: thumbnailURL(wallpaper))
-            try Task.checkCancellation()
-            wallpapers.append(wallpaper)
-            save()
+            try await VideoTools.convert(source, to: target, quality: quality, clip: clip) { self.update(job, stage: stage, fraction: $0) }
+            return (target, try await VideoTools.facts(target))
         } catch {
             try? FileManager.default.removeItem(at: target)
-            try? FileManager.default.removeItem(at: files.thumbnails.appendingPathComponent("\(id.uuidString).png"))
             throw error
+        }
+    }
+
+    // MARK: Changing the quality
+
+    /// Added files only get smaller, because the library holds no larger version.
+    func changeQuality(of wallpaper: Wallpaper, to resolution: Int) {
+        replaceVideo(of: wallpaper) { [self] job in
+            try await convert(job, videoURL(wallpaper), name: UUID(), clip: nil, quality: .init(maxShortSide: CGFloat(resolution)))
+        }
+    }
+
+    func changeQuality(of wallpaper: Wallpaper, _ link: YouTubeLink, _ option: YouTubeOption, clip: ClosedRange<Double>?) {
+        replaceVideo(of: wallpaper, clipStart: clip?.lowerBound ?? 0) { [self] job in
+            let staged = files.videos.appendingPathComponent("import-\(UUID().uuidString).mp4")
+            defer { try? FileManager.default.removeItem(at: staged) }
+            let inside = try await fetch(job, link, option, clip: clip, to: staged)
+            return try await store(job, staged: staged, name: UUID(), clip: inside, quality: .original)
+        }
+    }
+
+    /// The old video stays in place until the new one is ready, then goes to the Trash.
+    private func replaceVideo(of wallpaper: Wallpaper, clipStart: Double? = nil, _ make: @escaping @MainActor (UUID) async throws -> (URL, VideoFacts)) {
+        guard !wallpaper.isBuiltIn, changing.insert(wallpaper.id).inserted else { return }
+        startJob(title: wallpaper.title) { [self] job in
+            defer { changing.remove(wallpaper.id) }
+            let (video, facts) = try await make(job)
+            let picture = files.thumbnails.appendingPathComponent("import-\(wallpaper.id.uuidString).png")
+            defer { try? FileManager.default.removeItem(at: picture) }
+            do {
+                try await VideoTools.writeThumbnail(of: video, to: picture)
+                try Task.checkCancellation()
+            } catch {
+                try? FileManager.default.removeItem(at: video)
+                throw error
+            }
+            // It may have been deleted meanwhile.
+            guard let index = wallpapers.firstIndex(where: { $0.id == wallpaper.id }) else { try? FileManager.default.removeItem(at: video); return }
+            let old = videoURL(wallpapers[index])
+            wallpapers[index].fileName = video.lastPathComponent
+            wallpapers[index].width = facts.width
+            wallpapers[index].height = facts.height
+            wallpapers[index].duration = facts.duration
+            wallpapers[index].frameRate = facts.frameRate
+            wallpapers[index].byteCount = facts.byteCount
+            if let clipStart { wallpapers[index].clipStart = clipStart }
+            _ = try? FileManager.default.replaceItemAt(thumbnailURL(wallpaper), withItemAt: picture)
+            thumbnailRevision += 1
+            save()
+            refresh()
+            do { try discard(old) } catch { message = error.localizedDescription }
+            // The lock screen plays its own copy.
+            if case .on(wallpaper.id) = lockStatus { useOnLockScreen(wallpapers[index]) }
         }
     }
 
@@ -257,7 +328,7 @@ import SwiftUI
         wallpapers.removeAll { $0.id == wallpaper.id }
         save()
         refresh()
-        do { try FileManager.default.trashItem(at: videoURL(wallpaper), resultingItemURL: nil) } catch { message = error.localizedDescription }
+        do { try discard(videoURL(wallpaper)) } catch { message = error.localizedDescription }
         try? FileManager.default.removeItem(at: thumbnailURL(wallpaper))
     }
 
