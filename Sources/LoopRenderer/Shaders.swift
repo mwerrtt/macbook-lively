@@ -82,7 +82,15 @@ float3 aurora(float2 uv, float phase, float aspect) {
     float snow = smoothstep(.50, .72, fbm(float2(x * 9, p.y * 22), 5)) * smoothstep(shore + .05, shore + .14, p.y);
     farColor += float3(.05,.13,.14) * snow;
     c = mix(c, farColor, smoothstep(edge, -edge, p.y - far));
-    float trees = near + .017 * pow(abs(fract(x * 62 + noise(float2(x * 20, 0))) - .5) * 2, 1.4) * (.4 + noise(float2(x * 40, 4)));
+    // Two rows of firs with their own height, width and lean.
+    float trees = near;
+    for (int j = 0; j < 2; j++) {
+        float tx = x * (j == 0 ? 74.0 : 113.0) + float(j) * .37;
+        float id = floor(tx), h = hash(float2(id, 3.3 + float(j)));
+        float off = abs(fract(tx) - .5 - (hash(float2(id, 8.8)) - .5) * .35) * mix(2.1, 3.4, h);
+        float jag = .10 * abs(fract(p.y * 420) - .5);
+        trees = max(trees, near + mix(.007, .034, h * h) * saturate(1 - off - jag));
+    }
     c = mix(c, float3(.003,.012,.018), smoothstep(edge, -edge, p.y - trees));
     c += float3(.02,.09,.08) * exp(-abs(uv.y - shore) * 42) * (.6 + .5 * loopNoise(float2(x * 2, 1), phase, .5));
     if (water) c = c * mix(.72, .38, depth) + float3(.001,.006,.010);
@@ -155,7 +163,7 @@ float3 deep(float2 uv, float phase, float aspect) {
         float near = k / 8;
         float s = mix(.022, .092, near * near);
         float beat = TAU * (phase * 4 + a);
-        float2 o = float2((fract(a * 3.1 + k * .381) * 1.04 - .02) * aspect + .025 * sin(TAU * (phase + b)), mix(.24, .80, b) + .028 * sin(TAU * phase + a * 9) + .006 * sin(beat));
+        float2 o = float2((fract(k * .618 + .13) * .92 + .04) * aspect + .025 * sin(TAU * (phase + b)), mix(.34, .74, fract(k * .414 + .35)) + .028 * sin(TAU * phase + a * 9) + .006 * sin(beat));
         float2 q = (float2(x, uv.y) - o) / s;
         float tilt = .22 * sin(TAU * (phase + a));
         q = float2x2(cos(tilt), sin(tilt), -sin(tilt), cos(tilt)) * q;
@@ -202,7 +210,7 @@ kernel void render(texture2d<float, access::write> out [[texture(0)]], constant 
         total += c;
     }
     float3 c = total / 4;
-    c = 1 - exp(-c * 1.35);               // soft shoulder, keeps glows from clipping
+    c = (1 - exp(-c * 1.35)) / .80;             // soft shoulder, keeps glows from clipping
     c = pow(max(c, 0), 1 / 1.12);
     c += (hash(float2(id) + 17.0) - .5) / 420; // static dither against banding
     out.write(float4(saturate(c), 1), id);
