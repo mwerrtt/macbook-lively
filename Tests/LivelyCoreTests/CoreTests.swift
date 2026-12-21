@@ -164,6 +164,18 @@ final class LockScreenTests: XCTestCase {
     }
 }
 
+final class YouTubePartTests: XCTestCase {
+    func testPartSizeNeedsASeekableStream() throws {
+        let dash = #"{"title":"T","duration":100,"filesize":1000,"container":"mp4_dash","protocol":"https","url":"https://example.com/v","http_headers":{"User-Agent":"UA"}}"#
+        let info = try XCTUnwrap(YouTubeInfo(json: Data(dash.utf8)))
+        XCTAssertEqual(info.approximateBytes(of: 10), 100)
+        XCTAssertEqual(info.approximateBytes(of: 500), 1000)
+        XCTAssertEqual(info.userAgent, "UA")
+        let plain = try XCTUnwrap(YouTubeInfo(json: Data(#"{"title":"T","duration":100,"filesize":1000,"protocol":"https","url":"https://example.com/v"}"#.utf8)))
+        XCTAssertNil(plain.approximateBytes(of: 10))
+    }
+}
+
 func temporaryFolder() throws -> URL {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("lively-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)

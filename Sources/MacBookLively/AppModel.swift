@@ -50,6 +50,7 @@ import SwiftUI
         guard !started else { return }
         started = true
         do { try files.prepare() } catch { message = error.localizedDescription }
+        removeLeftovers()
         let saved = files.load()
         wallpapers = Self.builtIns + saved.wallpapers.filter { !$0.isBuiltIn && FileManager.default.fileExists(atPath: files.videos.appendingPathComponent($0.fileName).path) }
         assignments = saved.assignments
@@ -66,6 +67,12 @@ import SwiftUI
             await repairLengths()
         }
         repairLockScreen()
+    }
+
+    /// Half-finished imports stay behind when the app is closed during a download.
+    private func removeLeftovers() {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: files.videos.path)) ?? []
+        for name in names where name.hasPrefix("import-") { try? FileManager.default.removeItem(at: files.videos.appendingPathComponent(name)) }
     }
 
     /// Computed, because the titles follow the chosen language.
@@ -187,7 +194,13 @@ import SwiftUI
             update(job, stage: L("Downloading", "İndiriliyor"), fraction: 0)
             let staged = files.videos.appendingPathComponent("import-\(UUID().uuidString).mp4")
             defer { try? FileManager.default.removeItem(at: staged) }
-            try await youtube.download(link, to: staged, maxHeight: maxHeight) { self.update(job, stage: L("Downloading", "İndiriliyor"), fraction: $0) }
+            let report: @MainActor (Double) -> Void = { self.update(job, stage: L("Downloading", "İndiriliyor"), fraction: $0) }
+            var clip = clip
+            if let wanted = clip, let inside = try await youtube.downloadPart(link, info: info, clip: wanted, to: staged, maxHeight: maxHeight, progress: report) {
+                clip = inside
+            } else {
+                try await youtube.download(link, to: staged, maxHeight: maxHeight, progress: report)
+            }
             try await finish(job, staged: staged, title: info.title, source: .youtube(url: link.url.absoluteString), clip: clip)
         }
     }

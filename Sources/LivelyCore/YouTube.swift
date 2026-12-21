@@ -45,6 +45,15 @@ public struct YouTubeInfo: Equatable, Sendable {
     public var height: Int
     public var approximateBytes: Int64?
     public var isLive: Bool
+    /// Where the picture is, for fetching only a part of it. Valid for a few hours.
+    public var stream: URL?
+    public var userAgent: String?
+
+    /// How much a part of the video weighs, or nil when only the whole video can be fetched.
+    public func approximateBytes(of seconds: Double) -> Int64? {
+        guard stream != nil, let approximateBytes, duration > 0 else { return nil }
+        return Int64(Double(approximateBytes) * min(seconds / duration, 1))
+    }
 
     public init?(json data: Data) {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -57,6 +66,11 @@ public struct YouTubeInfo: Equatable, Sendable {
         height = Int(number("height") ?? 0)
         approximateBytes = (number("filesize") ?? number("filesize_approx")).map { Int64($0) }
         isLive = object["is_live"] as? Bool ?? false
+        if object["container"] as? String == "mp4_dash", object["protocol"] as? String == "https",
+           let address = object["url"] as? String, let url = URL(string: address), url.scheme == "https" {
+            stream = url
+            userAgent = (object["http_headers"] as? [String: String])?["User-Agent"]
+        }
     }
 }
 

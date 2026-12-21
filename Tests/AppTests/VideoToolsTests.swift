@@ -1,4 +1,5 @@
 import AVFoundation
+import LivelyCore
 import XCTest
 @testable import MacBookLively
 
@@ -58,6 +59,55 @@ final class VideoToolsTests: XCTestCase {
         let again = try await VideoTools.excessLengthFix(fixed, claimed: length)
         XCTAssertNil(again, "a healthy file must be left alone")
     }
+
+    /// The fixture is indexed like YouTube's H.264: two-second fragments, and an edit that hides the reordering delay.
+    func testPartOfAnIndexedVideoStandsAlone() async throws {
+        let whole = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/indexed.mp4")
+        let data = try Data(contentsOf: whole)
+        let video = try XCTUnwrap(FragmentedMP4(start: data))
+        XCTAssertEqual(video.fragments.count, 6)
+        for piece in video.fragments {
+            let start = Int(piece.bytes.lowerBound)
+            XCTAssertEqual(String(decoding: data[start + 4..<start + 8], as: UTF8.self), "moof")
+        }
+        XCTAssertNil(video.covering(50...60))
+        let pieces = try XCTUnwrap(video.covering(5...7.5))
+        XCTAssertEqual(try XCTUnwrap(pieces.first).seconds.lowerBound, 4, accuracy: 0.1)
+        XCTAssertEqual(pieces.count, 2)
+
+        let part = folder.appendingPathComponent("part.mp4")
+        try (video.header + data[Int(pieces.first!.bytes.lowerBound)..<Int(pieces.last!.bytes.upperBound)]).write(to: part)
+        try FragmentedMP4.rebase(part)
+        let end = try await VideoTools.contentEnd(part)
+        XCTAssertEqual(try XCTUnwrap(end), 4, accuracy: 0.1)
+
+        let clip = folder.appendingPathComponent("clip.mp4")
+        try await VideoTools.convert(part, to: clip, quality: .original, clip: 1...3.5)
+        let length = try await VideoTools.facts(clip).duration
+        XCTAssertEqual(length, 2.5, accuracy: 0.05)
+        // The picture at the start of the clip is the one at 5 s of the whole video, not a neighbour.
+        let got = try await pixels(clip, at: 0.02), wanted = try await pixels(whole, at: 5.02), other = try await pixels(whole, at: 5.35)
+        XCTAssertLessThan(difference(got, wanted), 2)
+        XCTAssertGreaterThan(difference(got, other), difference(got, wanted) * 3)
+    }
+
+    func testOrdinaryVideoHasNoIndex() throws {
+        XCTAssertNil(FragmentedMP4(start: try Data(contentsOf: sample)))
+        XCTAssertNil(FragmentedMP4(start: Data()))
+        XCTAssertNil(FragmentedMP4(start: Data(repeating: 0xFF, count: 400)))
+    }
+
+    private func pixels(_ url: URL, at seconds: Double) async throws -> [UInt8] {
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        let image = try await generator.image(at: CMTime(seconds: seconds, preferredTimescale: 600)).image
+        var bytes = [UInt8](repeating: 0, count: 160 * 90)
+        let context = CGContext(data: &bytes, width: 160, height: 90, bitsPerComponent: 8, bytesPerRow: 160, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)
+        context?.draw(image, in: CGRect(x: 0, y: 0, width: 160, height: 90))
+        return bytes
+    }
+    private func difference(_ a: [UInt8], _ b: [UInt8]) -> Double { Double(zip(a, b).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }) / Double(a.count) }
 
     func testRejectsNonVideo() async throws {
         let fake = folder.appendingPathComponent("fake.mp4")

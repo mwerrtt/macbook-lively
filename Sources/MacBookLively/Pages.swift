@@ -90,12 +90,22 @@ struct YouTubeSheet: View {
                     Picker(L("Length", "Uzunluk"), selection: $length) {
                         ForEach([15.0, 30, 60, 180, 600], id: \.self) { Text(time($0)).tag($0) }
                     }
+                    Text(downloadNote(info)).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func downloadNote(_ info: YouTubeInfo) -> String {
+        if let part = info.approximateBytes(of: length) {
+            let size = part.formatted(.byteCount(style: .file))
+            return L("Only this part is downloaded, about \(size).", "Yalnızca bu bölüm indirilir, yaklaşık \(size).")
+        }
+        if info.stream != nil { return L("Only this part is downloaded.", "Yalnızca bu bölüm indirilir.") }
+        return L("This video can only be downloaded whole; the rest is removed afterwards.", "Bu video yalnızca bütün olarak indirilebiliyor; kalanı sonra silinir.")
     }
 
     private func time(_ seconds: Double) -> String {

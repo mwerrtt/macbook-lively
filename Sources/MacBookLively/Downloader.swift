@@ -164,6 +164,70 @@ struct YouTubeDownloader {
         return info
     }
 
+    /// Fetches only the pieces that hold `clip`. Returns where the clip lies inside the new file,
+    /// or nil when this video can only be fetched whole.
+    func downloadPart(_ link: YouTubeLink, info: YouTubeInfo, clip: ClosedRange<Double>, to file: URL, maxHeight: Int,
+                      progress: @escaping @MainActor (Double) -> Void) async throws -> ClosedRange<Double>? {
+        do {
+            return try await fetchPart(info, clip: clip, to: file, progress: progress)
+        } catch is ExpiredLink {
+            // Links stop working after a while, so ask for a new one once.
+            let fresh = try await self.info(link, maxHeight: maxHeight)
+            do { return try await fetchPart(fresh, clip: clip, to: file, progress: progress) } catch is ExpiredLink {
+                throw UserMessage(L("YouTube refused the download. Try again later.", "YouTube indirmeyi reddetti. Daha sonra tekrar dene."))
+            }
+        }
+    }
+
+    private struct ExpiredLink: Error {}
+
+    private func fetchPart(_ info: YouTubeInfo, clip: ClosedRange<Double>, to file: URL, progress: @escaping @MainActor (Double) -> Void) async throws -> ClosedRange<Double>? {
+        guard let stream = info.stream else { return nil }
+        // The index of a three-hour video takes about 20 KB.
+        guard let video = FragmentedMP4(start: try await bytes(0..<1 << 20, of: stream, info.userAgent, exact: false)) else { return nil }
+        guard let pieces = video.covering(clip), let first = pieces.first, let last = pieces.last else {
+            throw UserMessage(L("The start time is past the end of the video.", "Başlangıç zamanı videonun sonundan ileride."))
+        }
+        try video.header.write(to: file)
+        do {
+            let handle = try FileHandle(forWritingTo: file)
+            defer { try? handle.close() }
+            try handle.seekToEnd()
+            let all = first.bytes.lowerBound..<last.bytes.upperBound
+            var position = all.lowerBound
+            while position < all.upperBound {
+                let end = min(position + 4 << 20, all.upperBound)
+                try handle.write(contentsOf: try await bytes(position..<end, of: stream, info.userAgent, exact: true))
+                position = end
+                await progress(Double(position - all.lowerBound) / Double(all.count))
+            }
+        }
+        try FragmentedMP4.rebase(file)
+        let zero = first.seconds.lowerBound
+        return clip.lowerBound - zero...min(clip.upperBound, last.seconds.upperBound) - zero
+    }
+
+    private func bytes(_ range: Range<Int64>, of stream: URL, _ userAgent: String?, exact: Bool) async throws -> Data {
+        var request = URLRequest(url: stream, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        request.setValue("bytes=\(range.lowerBound)-\(range.upperBound - 1)", forHTTPHeaderField: "Range")
+        if let userAgent { request.setValue(userAgent, forHTTPHeaderField: "User-Agent") }
+        for attempt in 1... {
+            do {
+                let (data, response) = try await URLSession.shared.data(for: request)
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                if status == 403 || status == 410 { throw ExpiredLink() }
+                if status == 206, !exact || data.count == range.count { return data }
+                throw URLError(.badServerResponse)
+            } catch let error as URLError where error.code != .cancelled && attempt < 3 {
+                try await Task.sleep(for: .seconds(attempt))
+            } catch let error as URLError {
+                if error.code == .cancelled { throw CancellationError() }
+                throw UserMessage(L("The connection to YouTube was lost. Try again.", "YouTube bağlantısı koptu. Tekrar dene."))
+            }
+        }
+        throw CancellationError()
+    }
+
     func download(_ link: YouTubeLink, to file: URL, maxHeight: Int, progress: @escaping @MainActor (Double) -> Void) async throws {
         try await tools.prepare()
         _ = try await CommandRunner().run(tools.ytdlp, YouTubeCommand.download(link, to: file.path, maxHeight: maxHeight, allowAV1: VideoTools.canPlayAV1, deno: tools.deno.path)) { line in
