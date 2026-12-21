@@ -48,7 +48,16 @@ Videos are decoded by the Mac's media hardware, and displays that show the same 
 
 ## Install
 
-You need macOS 14 or later and Xcode (or its Command Line Tools).
+1. Download **[MacBook-Lively-1.0.0.zip](https://github.com/mwerrtt/macbook-lively/releases/download/v1.0.0/MacBook-Lively-1.0.0.zip)** and unzip it. You need macOS 14 or later.
+2. Drag **MacBook Lively** into your Applications folder and open it.
+3. macOS blocks the first launch, because the app isn't signed with a paid Apple developer certificate. Open **System Settings > Privacy & Security**, scroll down and click **Open Anyway**. You only do this once.
+
+The app stays in the menu bar after you close the window.
+
+<details>
+<summary><b>Build it yourself instead</b></summary>
+
+You need Xcode or its Command Line Tools.
 
 ```bash
 git clone https://github.com/mwerrtt/macbook-lively.git
@@ -57,7 +66,7 @@ cd macbook-lively
 open dist
 ```
 
-Drag **MacBook Lively** into your Applications folder and open it. It stays in the menu bar after you close the window.
+</details>
 
 ## The lock screen
 
