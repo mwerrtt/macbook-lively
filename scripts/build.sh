@@ -36,3 +36,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 codesign --force --sign - "$APP"
 echo "Built $APP"
+
+# Release archive. Without the extra attributes, every unzip tool keeps the signature intact.
+if [[ "${1:-}" == "--universal" ]]; then
+  ditto -c -k --norsrc --noextattr --noacl --keepParent "$APP" "dist/MacBook-Lively-$VERSION.zip"
+  echo "Packed dist/MacBook-Lively-$VERSION.zip"
+fi
