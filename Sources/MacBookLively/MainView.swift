@@ -1,0 +1,281 @@
+import AVFoundation
+import LivelyCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+enum Page: String, CaseIterable, Identifiable {
+    case library, displays, lockScreen, settings
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .library: L("Library", "Kütüphane")
+        case .displays: L("Displays", "Ekranlar")
+        case .lockScreen: L("Lock Screen", "Kilit Ekranı")
+        case .settings: L("Power & Settings", "Pil ve Ayarlar")
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .library: "square.grid.2x2"
+        case .displays: "display.2"
+        case .lockScreen: "lock"
+        case .settings: "leaf"
+        }
+    }
+}
+
+struct MainView: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var page: Page = Page(rawValue: ProcessInfo.processInfo.environment["LIVELY_PAGE"] ?? "") ?? .library
+    @State private var addsYouTube = false
+    @State private var dropTargeted = false
+
+    var body: some View {
+        NavigationSplitView {
+            List(Page.allCases, selection: Binding(get: { page }, set: { page = $0 ?? .library })) { page in
+                Label(page.title, systemImage: page.symbol).tag(page)
+            }
+            .navigationSplitViewColumnWidth(min: 190, ideal: 210, max: 260)
+            .safeAreaInset(edge: .bottom) { JobList().padding(12) }
+        } detail: {
+            Group {
+                switch page {
+                case .library: LibraryPage(addsYouTube: $addsYouTube)
+                case .displays: DisplaysPage()
+                case .lockScreen: LockScreenPage()
+                case .settings: SettingsPage()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .sheet(isPresented: $addsYouTube) { YouTubeSheet() }
+        .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
+            for provider in providers {
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    if let url { Task { @MainActor in model.importFile(url) } }
+                }
+            }
+            return true
+        }
+        .overlay {
+            if dropTargeted {
+                RoundedRectangle(cornerRadius: 16).strokeBorder(.tint, style: .init(lineWidth: 3, dash: [10, 7])).padding(10).allowsHitTesting(false)
+            }
+        }
+        .alert("MacBook Lively", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {
+            Button(L("OK", "Tamam")) {}
+        } message: { Text(model.message ?? "") }
+    }
+}
+
+private struct JobList: View {
+    @EnvironmentObject private var model: AppModel
+    var body: some View {
+        VStack(spacing: 8) {
+            ForEach(model.jobs) { job in
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        Text(job.title).lineLimit(1).font(.callout.weight(.medium))
+                        Spacer(minLength: 4)
+                        Button { job.task?.cancel() } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.plain).foregroundStyle(.secondary).help(L("Cancel", "İptal"))
+                    }
+                    ProgressView(value: job.fraction)
+                    Text(job.fraction.map { "\(job.stage) %\(Int($0 * 100))" } ?? job.stage)
+                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
+                .padding(10)
+                .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
+            }
+        }
+    }
+}
+
+// MARK: Library
+
+private struct LibraryPage: View {
+    @EnvironmentObject private var model: AppModel
+    @Binding var addsYouTube: Bool
+    @State private var search = ""
+
+    private var shown: [Wallpaper] {
+        let all = model.wallpapers.sorted { $0.addedAt > $1.addedAt }
+        return search.isEmpty ? all : all.filter { $0.title.localizedCaseInsensitiveContains(search) }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                Hero()
+                HStack(spacing: 10) {
+                    Text(L("Your library", "Kütüphanen")).font(.title2.weight(.semibold))
+                    Spacer()
+                    TextField(L("Search", "Ara"), text: $search).textFieldStyle(.roundedBorder).frame(width: 160)
+                    Button { model.chooseFiles() } label: { Label(L("Add video", "Video ekle"), systemImage: "plus") }
+                    Button { addsYouTube = true } label: { Label(L("From YouTube", "YouTube'dan"), systemImage: "link") }.buttonStyle(.borderedProminent)
+                }
+                .controlSize(.large)
+                .padding(.horizontal, 24)
+                if shown.isEmpty {
+                    ContentUnavailableView.search(text: search).frame(maxWidth: .infinity)
+                } else {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 230, maximum: 340), spacing: 18)], spacing: 20) {
+                        ForEach(shown) { WallpaperCard(wallpaper: $0) }
+                    }
+                    .padding(.horizontal, 24)
+                }
+            }
+            .padding(.bottom, 28)
+        }
+        .ignoresSafeArea(edges: .top)
+    }
+}
+
+private struct Hero: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            if let current = model.current {
+                VideoPreview(url: model.videoURL(current), playing: model.pauseReason == nil).id(current.id)
+            } else {
+                Rectangle().fill(.quaternary)
+            }
+            LinearGradient(colors: [.clear, .black.opacity(0.72)], startPoint: .center, endPoint: .bottom)
+            HStack(alignment: .bottom) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(model.current?.title ?? L("No live wallpaper", "Canlı duvar kağıdı yok"))
+                        .font(.system(size: 32, weight: .bold)).lineLimit(2)
+                    Label(status, systemImage: model.current == nil ? "moon.zzz" : model.pauseReason == nil ? "play.fill" : "pause.fill")
+                        .font(.callout).foregroundStyle(.white.opacity(0.8))
+                }
+                Spacer()
+                if model.current != nil {
+                    Button(model.userPaused ? L("Resume", "Devam et") : L("Pause", "Duraklat")) { model.userPaused.toggle() }
+                    Button(L("Turn off", "Kapat")) { model.apply(nil) }
+                }
+            }
+            .controlSize(.large)
+            .padding(24)
+        }
+        .foregroundStyle(.white)
+        .frame(height: 310)
+        .clipped()
+    }
+
+    private var status: String {
+        guard model.current != nil else { return L("Pick one below to bring your desktop to life", "Masaüstünü canlandırmak için aşağıdan birini seç") }
+        return model.pauseReason?.label ?? L("Playing on your desktop", "Masaüstünde oynuyor")
+    }
+}
+
+extension PauseReason {
+    var label: String {
+        switch self {
+        case .user: L("Paused", "Duraklatıldı")
+        case .locked: L("Paused while locked", "Ekran kilitliyken duraklatıldı")
+        case .displayAsleep: L("Paused while the display sleeps", "Ekran uykudayken duraklatıldı")
+        case .covered: L("Paused because a window covers the desktop", "Bir pencere masaüstünü kapladığı için duraklatıldı")
+        case .appInFront: L("Paused while you use another app", "Başka bir uygulama kullanırken duraklatıldı")
+        case .battery: L("Paused on battery", "Pildeyken duraklatıldı")
+        case .lowPower: L("Paused in Low Power Mode", "Düşük Güç Modu'nda duraklatıldı")
+        case .heat: L("Paused to let your Mac cool down", "Mac'in soğuması için duraklatıldı")
+        }
+    }
+}
+
+private struct WallpaperCard: View {
+    @EnvironmentObject private var model: AppModel
+    let wallpaper: Wallpaper
+    @State private var hovering = false
+    @State private var renaming = false
+    @State private var newTitle = ""
+
+    var body: some View {
+        let active = model.isActive(wallpaper)
+        Button { model.apply(wallpaper) } label: {
+            VStack(alignment: .leading, spacing: 9) {
+                Color.clear.aspectRatio(16 / 9, contentMode: .fit)
+                    .overlay { Thumbnail(url: model.thumbnailURL(wallpaper)) }
+                    .overlay { if hovering { VideoPreview(url: model.videoURL(wallpaper), playing: true) } }
+                    .overlay(alignment: .topTrailing) {
+                        if active { Image(systemName: "checkmark.circle.fill").font(.title2).foregroundStyle(.white, .tint).padding(9) }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(active ? AnyShapeStyle(.tint) : AnyShapeStyle(.white.opacity(hovering ? 0.35 : 0.1)), lineWidth: active ? 2.5 : 1) }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(wallpaper.title).font(.headline).lineLimit(1)
+                    Text(details).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(L("Set as desktop wallpaper", "Masaüstü duvar kağıdı yap"))
+        .contextMenu { menu }
+        .alert(L("Rename", "Yeniden adlandır"), isPresented: $renaming) {
+            TextField(L("Name", "Ad"), text: $newTitle)
+            Button(L("Save", "Kaydet")) { model.rename(wallpaper, to: newTitle) }
+            Button(L("Cancel", "Vazgeç"), role: .cancel) {}
+        }
+    }
+
+    private var details: String {
+        let origin: String = switch wallpaper.source {
+        case .builtIn: L("Included", "Hazır")
+        case .file: L("Video file", "Video dosyası")
+        case .youtube: "YouTube"
+        }
+        return [origin, wallpaper.resolutionLabel, "\(Int(wallpaper.frameRate.rounded())) fps", wallpaper.byteCount.formatted(.byteCount(style: .file))].joined(separator: "  ·  ")
+    }
+
+    @ViewBuilder private var menu: some View {
+        Button(L("Use on all displays", "Tüm ekranlarda kullan")) { model.apply(wallpaper) }
+        if model.displays.count > 1 {
+            ForEach(model.displays) { display in Button(L("Use on \(display.name)", "\(display.name) ekranında kullan")) { model.apply(wallpaper, to: display) } }
+        }
+        Button(L("Use on lock screen", "Kilit ekranında kullan")) { model.useOnLockScreen(wallpaper) }
+        if !wallpaper.isBuiltIn {
+            Divider()
+            if case .youtube(let address) = wallpaper.source, let url = URL(string: address) { Link(L("Open on YouTube", "YouTube'da aç"), destination: url) }
+            Button(L("Rename…", "Yeniden adlandır…")) { newTitle = wallpaper.title; renaming = true }
+            Button(L("Show in Finder", "Finder'da göster")) { NSWorkspace.shared.activateFileViewerSelecting([model.videoURL(wallpaper)]) }
+            Button(L("Move to Trash", "Çöp Sepeti'ne taşı"), role: .destructive) { model.delete(wallpaper) }
+        }
+    }
+}
+
+struct Thumbnail: View {
+    let url: URL
+    var body: some View {
+        if let image = NSImage(contentsOf: url) {
+            Image(nsImage: image).resizable().scaledToFill()
+        } else {
+            Rectangle().fill(.quaternary)
+        }
+    }
+}
+
+struct VideoPreview: NSViewRepresentable {
+    let url: URL
+    let playing: Bool
+
+    @MainActor final class Holder: NSView {
+        let loop: LoopPlayer
+        private let playerLayer: AVPlayerLayer
+        init(url: URL) {
+            loop = LoopPlayer(url: url)
+            playerLayer = AVPlayerLayer(player: loop.player)
+            super.init(frame: .zero)
+            playerLayer.videoGravity = .resizeAspectFill
+            layer = playerLayer
+            wantsLayer = true
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+    func makeNSView(context: Context) -> Holder { Holder(url: url) }
+    func updateNSView(_ view: Holder, context: Context) { view.loop.set(playing: playing, speed: 1) }
+    static func dismantleNSView(_ view: Holder, coordinator: ()) { view.loop.stop() }
+}

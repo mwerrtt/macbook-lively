@@ -1,0 +1,339 @@
+import AppKit
+import AVFoundation
+import LivelyCore
+import ServiceManagement
+import SwiftUI
+
+@MainActor final class AppModel: ObservableObject {
+    static let shared = AppModel()
+
+    struct Job: Identifiable {
+        let id = UUID()
+        var title: String
+        var stage: String
+        var fraction: Double?
+        var task: Task<Void, Never>?
+    }
+
+    enum LockStatus { case unsupported, off, on(UUID) }
+
+    @Published private(set) var wallpapers: [Wallpaper] = []
+    @Published private(set) var assignments = Assignments()
+    @Published private(set) var displays: [Display] = []
+    @Published private(set) var pauseReasons: [String: PauseReason] = [:]
+    @Published private(set) var jobs: [Job] = []
+    @Published private(set) var lockStatus: LockStatus = .off
+    @Published private(set) var isUpdatingLockScreen = false
+    @Published var message: String?
+    @Published var userPaused = false { didSet { settingsChanged() } }
+
+    @AppStorage("coverRule") var coverRule: CoverRule = .covered { didSet { settingsChanged() } }
+    @AppStorage("pauseOnBattery") var pauseOnBattery = false { didSet { settingsChanged() } }
+    @AppStorage("pauseInLowPower") var pauseInLowPower = true { didSet { settingsChanged() } }
+    @AppStorage("pauseWhenHot") var pauseWhenHot = true { didSet { settingsChanged() } }
+    @AppStorage("fillScreen") var fillScreen = true { didSet { settingsChanged() } }
+    @AppStorage("speed") var speed = 1.0 { didSet { settingsChanged() } }
+    @AppStorage("importQuality") var importQuality: VideoQuality = .original
+
+    let files = LibraryFile.standard()
+    private let engine = DesktopEngine()
+    private let monitor = SystemMonitor()
+    private lazy var lockScreen = LockScreen.standard(library: files)
+    private var tools: DownloaderTools { DownloaderTools(folder: files.tools) }
+    var youtube: YouTubeDownloader { YouTubeDownloader(tools: tools) }
+    private var started = false
+
+    // MARK: Start
+
+    func start() {
+        guard !started else { return }
+        started = true
+        do { try files.prepare() } catch { message = error.localizedDescription }
+        let saved = files.load()
+        wallpapers = Self.builtIns + saved.wallpapers.filter { !$0.isBuiltIn && FileManager.default.fileExists(atPath: files.videos.appendingPathComponent($0.fileName).path) }
+        assignments = saved.assignments
+        let known = Set(wallpapers.map(\.id))
+        for id in Set([assignments.everywhere].compactMap { $0 } + assignments.perDisplay.values) where !known.contains(id) { assignments.remove(id) }
+        // First launch: show something straight away.
+        if !FileManager.default.fileExists(atPath: files.index.path) { assignments.everywhere = Self.builtIns.first?.id }
+        save()
+        monitor.onChange = { [weak self] in self?.refresh() }
+        monitor.watchesWindows = coverRule != .never
+        monitor.start()
+        Task { await makeMissingThumbnails() }
+        repairLockScreen()
+    }
+
+    private static let builtIns: [Wallpaper] = [
+        ("6C697665-6C79-4000-8000-000000000001", L("Northern Lights", "Kuzey Işıkları"), "aurora.mov"),
+        ("6C697665-6C79-4000-8000-000000000002", L("Dusk Dunes", "Günbatımı Kumulları"), "dunes.mov"),
+        ("6C697665-6C79-4000-8000-000000000003", L("Drifting Deep", "Derin Mavi"), "deep.mov"),
+    ].map { id, title, file in
+        let size = (try? FileManager.default.attributesOfItem(atPath: builtInFolder.appendingPathComponent(file).path)[.size] as? NSNumber)?.int64Value ?? 0
+        return Wallpaper(id: UUID(uuidString: id)!, title: title, source: .builtIn, fileName: file, width: 3840, height: 2160, duration: 12, frameRate: 30, byteCount: size, addedAt: .distantPast)
+    }
+
+    private static var builtInFolder: URL { Bundle.main.resourceURL!.appendingPathComponent("Wallpapers", isDirectory: true) }
+
+    // MARK: Lookup
+
+    func wallpaper(_ id: UUID?) -> Wallpaper? { wallpapers.first { $0.id == id } }
+    func videoURL(_ wallpaper: Wallpaper) -> URL {
+        (wallpaper.isBuiltIn ? Self.builtInFolder : files.videos).appendingPathComponent(wallpaper.fileName)
+    }
+    func thumbnailURL(_ wallpaper: Wallpaper) -> URL { files.thumbnails.appendingPathComponent("\(wallpaper.id.uuidString).png") }
+
+    var current: Wallpaper? {
+        displays.lazy.compactMap { self.wallpaper(self.assignments.wallpaper(for: $0.id)) }.first ?? wallpaper(assignments.everywhere)
+    }
+    func isActive(_ wallpaper: Wallpaper) -> Bool { displays.contains { assignments.wallpaper(for: $0.id) == wallpaper.id } }
+
+    /// Set when every display is paused.
+    var pauseReason: PauseReason? {
+        let playing = displays.contains { assignments.wallpaper(for: $0.id) != nil && pauseReasons[$0.id] == nil }
+        return playing ? nil : pauseReasons.values.first
+    }
+
+    // MARK: Playing
+
+    func apply(_ wallpaper: Wallpaper?, to display: Display? = nil) {
+        if let display {
+            if let wallpaper { assignments.perDisplay[display.id] = wallpaper.id } else { assignments.perDisplay[display.id] = nil }
+        } else {
+            assignments.setEverywhere(wallpaper?.id)
+        }
+        if wallpaper != nil && userPaused { userPaused = false }
+        save()
+        refresh()
+    }
+
+    func next() {
+        guard !wallpapers.isEmpty else { return }
+        let index = wallpapers.firstIndex { $0.id == current?.id } ?? -1
+        apply(wallpapers[(index + 1) % wallpapers.count])
+    }
+
+    private func settingsChanged() {
+        guard started else { return }
+        objectWillChange.send()
+        monitor.watchesWindows = coverRule != .never
+        monitor.refresh(force: true)
+    }
+
+    private func refresh() {
+        let found = Display.all().map(\.display)
+        if found != displays { displays = found }
+        var state = monitor.state
+        state.userPaused = userPaused
+        let settings = PauseSettings(coverRule: coverRule, onBattery: pauseOnBattery, inLowPowerMode: pauseInLowPower, whenHot: pauseWhenHot)
+        var reasons: [String: PauseReason] = [:], items: [String: DesktopEngine.Item] = [:]
+        for display in displays {
+            let reason = PausePolicy.reason(settings: settings, state: state, displayCovered: monitor.coveredDisplays.contains(display.id))
+            reasons[display.id] = reason
+            if let wallpaper = wallpaper(assignments.wallpaper(for: display.id)) {
+                items[display.id] = .init(url: videoURL(wallpaper), playing: reason == nil)
+            }
+        }
+        if reasons != pauseReasons { pauseReasons = reasons }
+        engine.update(items, fill: fillScreen, speed: Float(speed))
+    }
+
+    private func save() {
+        do { try files.save(.init(wallpapers: wallpapers.filter { !$0.isBuiltIn }, assignments: assignments)) } catch {
+            message = L("Couldn't save the library: ", "Kütüphane kaydedilemedi: ") + error.localizedDescription
+        }
+    }
+
+    // MARK: Library
+
+    func chooseFiles() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.mpeg4Movie, .quickTimeMovie, .movie]
+        panel.allowsMultipleSelection = true
+        panel.prompt = L("Add", "Ekle")
+        if panel.runModal() == .OK { panel.urls.forEach(importFile) }
+    }
+
+    func importFile(_ source: URL) {
+        let title = source.deletingPathExtension().lastPathComponent
+        startJob(title: title) { [self] job in
+            _ = try await VideoTools.facts(source)
+            let staged = files.videos.appendingPathComponent("import-\(UUID().uuidString).\(source.pathExtension)")
+            defer { try? FileManager.default.removeItem(at: staged) }
+            update(job, stage: L("Copying", "Kopyalanıyor"), fraction: nil)
+            try await Task.detached { try FileManager.default.copyItem(at: source, to: staged) }.value
+            try await finish(job, staged: staged, title: title, source: .file, clip: nil)
+        }
+    }
+
+    func importYouTube(_ link: YouTubeLink, info: YouTubeInfo, maxHeight: Int, clip: ClosedRange<Double>?) {
+        startJob(title: info.title) { [self] job in
+            update(job, stage: L("Downloading", "İndiriliyor"), fraction: 0)
+            let staged = files.videos.appendingPathComponent("import-\(UUID().uuidString).mp4")
+            defer { try? FileManager.default.removeItem(at: staged) }
+            try await youtube.download(link, to: staged, maxHeight: maxHeight) { self.update(job, stage: L("Downloading", "İndiriliyor"), fraction: $0) }
+            try await finish(job, staged: staged, title: info.title, source: .youtube(url: link.url.absoluteString), clip: clip)
+        }
+    }
+
+    private func finish(_ job: UUID, staged: URL, title: String, source: Wallpaper.Source, clip: ClosedRange<Double>?) async throws {
+        let id = UUID()
+        var facts = try await VideoTools.facts(staged)
+        let convert = VideoTools.needsWork(facts, quality: importQuality, clip: clip)
+        let target = files.videos.appendingPathComponent("\(id.uuidString).\(convert ? "mp4" : staged.pathExtension.lowercased())")
+        do {
+            if convert {
+                update(job, stage: L("Optimizing", "İyileştiriliyor"), fraction: 0)
+                try await VideoTools.convert(staged, to: target, quality: importQuality, clip: clip) { self.update(job, stage: L("Optimizing", "İyileştiriliyor"), fraction: $0) }
+                facts = try await VideoTools.facts(target)
+            } else {
+                try FileManager.default.moveItem(at: staged, to: target)
+            }
+            let wallpaper = Wallpaper(id: id, title: title, source: source, fileName: target.lastPathComponent, width: facts.width, height: facts.height, duration: facts.duration, frameRate: facts.frameRate, byteCount: facts.byteCount)
+            try await VideoTools.writeThumbnail(of: target, to: thumbnailURL(wallpaper))
+            try Task.checkCancellation()
+            wallpapers.append(wallpaper)
+            save()
+        } catch {
+            try? FileManager.default.removeItem(at: target)
+            try? FileManager.default.removeItem(at: files.thumbnails.appendingPathComponent("\(id.uuidString).png"))
+            throw error
+        }
+    }
+
+    func rename(_ wallpaper: Wallpaper, to title: String) {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, let index = wallpapers.firstIndex(where: { $0.id == wallpaper.id }) else { return }
+        wallpapers[index].title = title
+        save()
+    }
+
+    /// Moves the library's copy to the Trash, so a wrong click can be undone in Finder.
+    func delete(_ wallpaper: Wallpaper) {
+        guard !wallpaper.isBuiltIn else { return }
+        assignments.remove(wallpaper.id)
+        wallpapers.removeAll { $0.id == wallpaper.id }
+        save()
+        refresh()
+        do { try FileManager.default.trashItem(at: videoURL(wallpaper), resultingItemURL: nil) } catch { message = error.localizedDescription }
+        try? FileManager.default.removeItem(at: thumbnailURL(wallpaper))
+    }
+
+    private func makeMissingThumbnails() async {
+        for wallpaper in wallpapers where !FileManager.default.fileExists(atPath: thumbnailURL(wallpaper).path) {
+            try? await VideoTools.writeThumbnail(of: videoURL(wallpaper), to: thumbnailURL(wallpaper))
+            objectWillChange.send()
+        }
+    }
+
+    // MARK: Jobs
+
+    private func startJob(title: String, _ work: @escaping @MainActor (UUID) async throws -> Void) {
+        let job = Job(title: title, stage: L("Preparing", "Hazırlanıyor"))
+        jobs.append(job)
+        let task = Task { @MainActor in
+            do { try await work(job.id) } catch is CancellationError {} catch {
+                message = "\(title)\n\n\(error.localizedDescription)"
+            }
+            jobs.removeAll { $0.id == job.id }
+        }
+        if let index = jobs.firstIndex(where: { $0.id == job.id }) { jobs[index].task = task }
+    }
+
+    private func update(_ id: UUID, stage: String, fraction: Double?) {
+        guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
+        jobs[index].stage = stage
+        jobs[index].fraction = fraction
+    }
+
+    func updateYouTubeHelper() {
+        startJob(title: L("YouTube helper", "YouTube yardımcısı")) { [self] job in
+            update(job, stage: L("Updating", "Güncelleniyor"), fraction: nil)
+            try await tools.updateYTDLP()
+        }
+    }
+
+    // MARK: Lock screen
+
+    private var lockID: UUID? {
+        get { UserDefaults.standard.string(forKey: "lockScreenWallpaper").flatMap(UUID.init) }
+        set { UserDefaults.standard.set(newValue?.uuidString, forKey: "lockScreenWallpaper") }
+    }
+
+    /// macOS lists catalog entries by ID; a fresh one per install avoids stale cached video.
+    private var lockAssetID: UUID? {
+        get { UserDefaults.standard.string(forKey: "lockScreenAsset").flatMap(UUID.init) }
+        set { UserDefaults.standard.set(newValue?.uuidString, forKey: "lockScreenAsset") }
+    }
+
+    func refreshLockStatus() {
+        guard lockScreen.isSupported else { lockStatus = .unsupported; return }
+        if let asset = lockAssetID, let id = lockID, lockScreen.isSelected(asset) { lockStatus = .on(id) } else { lockStatus = .off }
+    }
+
+    func useOnLockScreen(_ wallpaper: Wallpaper) {
+        guard !isUpdatingLockScreen else { return }
+        isUpdatingLockScreen = true
+        startJob(title: L("Lock screen", "Kilit ekranı")) { [self] job in
+            defer { isUpdatingLockScreen = false; refreshLockStatus() }
+            do {
+                try await installOnLockScreen(wallpaper, job: job)
+            } catch let failure as LockScreen.Failure {
+                throw UserMessage(failure == .catalogMissing
+                    ? L("macOS hasn't set up its moving wallpapers yet. Open System Settings > Wallpaper, pick any moving landscape once, then try again.",
+                        "macOS hareketli duvar kağıtlarını henüz hazırlamamış. Sistem Ayarları > Duvar Kağıdı bölümünden bir kez hareketli bir manzara seçip tekrar dene.")
+                    : L("The macOS wallpaper catalog couldn't be read, so nothing was changed.", "macOS duvar kağıdı kataloğu okunamadı, bu yüzden hiçbir şey değiştirilmedi."))
+            }
+        }
+    }
+
+    private func installOnLockScreen(_ wallpaper: Wallpaper, job: UUID) async throws {
+        guard lockScreen.isSupported else { throw LockScreen.Failure.catalogMissing }
+        let stage = L("Preparing video", "Video hazırlanıyor")
+        update(job, stage: stage, fraction: nil)
+        let source = videoURL(wallpaper)
+        let video = files.root.appendingPathComponent("lock-\(UUID().uuidString).mov")
+        let thumbnail = files.root.appendingPathComponent("lock-\(UUID().uuidString).png")
+        defer { [video, thumbnail].forEach { try? FileManager.default.removeItem(at: $0) } }
+        let facts = try await VideoTools.facts(source)
+        // macOS expects HEVC in a MOV file here.
+        try await VideoTools.convert(source, to: video, quality: .original, forceHEVC: facts.codec != kCMVideoCodecType_HEVC) { self.update(job, stage: stage, fraction: $0) }
+        try await VideoTools.writeThumbnail(of: video, to: thumbnail, size: 428)
+        try Task.checkCancellation()
+        let asset = UUID()
+        try lockScreen.install(id: asset, title: wallpaper.title, video: video, thumbnail: thumbnail)
+        try lockScreen.select(asset)
+        lockAssetID = asset
+        lockID = wallpaper.id
+        await Task.detached { LockScreen.reloadSystemWallpaper() }.value
+    }
+
+    func restoreLockScreen() {
+        do {
+            try lockScreen.restore()
+            lockAssetID = nil
+            lockID = nil
+            Task.detached { LockScreen.reloadSystemWallpaper() }
+        } catch { message = L("The previous wallpaper couldn't be restored. You can pick one in System Settings > Wallpaper.", "Önceki duvar kağıdı geri yüklenemedi. Sistem Ayarları > Duvar Kağıdı bölümünden seçebilirsin.") }
+        refreshLockStatus()
+    }
+
+    /// macOS sometimes refreshes its catalog and forgets our video.
+    private func repairLockScreen() {
+        refreshLockStatus()
+        guard case .on(let id) = lockStatus, let asset = lockAssetID, !lockScreen.isListed(asset), let wallpaper = wallpaper(id) else { return }
+        useOnLockScreen(wallpaper)
+    }
+
+    // MARK: Launch at login
+
+    var launchesAtLogin: Bool {
+        get { SMAppService.mainApp.status == .enabled }
+        set {
+            objectWillChange.send()
+            do { if newValue { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } } catch {
+                message = L("Couldn't change the login item. Move the app to Applications and try again.", "Açılış öğesi değiştirilemedi. Uygulamayı Uygulamalar klasörüne taşıyıp tekrar dene.")
+            }
+        }
+    }
+}
