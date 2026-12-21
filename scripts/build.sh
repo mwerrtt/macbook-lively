@@ -9,8 +9,11 @@ ARCHS=()
 swift build -c release --product MacBookLively ${ARCHS[@]+"${ARCHS[@]}"}
 BIN="$(swift build -c release --product MacBookLively ${ARCHS[@]+"${ARCHS[@]}"} --show-bin-path)"
 
-APP="dist/MacBook Lively.app"
-rm -rf "$APP"
+# Assembled and signed outside the project: Finder tags bundles on the Desktop, and codesign rejects those tags.
+STAGE="$(mktemp -d)"
+trap 'rm -rf "$STAGE"' EXIT
+APP="$STAGE/MacBook Lively.app"
+OUT="dist/MacBook Lively.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN/MacBookLively" "$APP/Contents/MacOS/MacBookLively"
 cp -R Resources/Wallpapers "$APP/Contents/Resources/Wallpapers"
@@ -34,8 +37,13 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
+xattr -cr "$APP"
 codesign --force --sign - "$APP"
-echo "Built $APP"
+codesign --verify --strict "$APP"
+mkdir -p dist
+rm -rf "$OUT"
+ditto "$APP" "$OUT"
+echo "Built $OUT"
 
 # Release archive. Without the extra attributes, every unzip tool keeps the signature intact.
 if [[ "${1:-}" == "--universal" ]]; then
