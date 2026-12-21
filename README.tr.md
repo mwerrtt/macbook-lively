@@ -19,6 +19,7 @@
 - **YouTube'dan ekler.** Bağlantıyı yapıştır, kaliteyi seç, videonun tamamını ya da bir bölümünü al.
 - **Kendi dosyalarını ekler.** MP4, MOV ve M4V dosyalarını seç ya da pencereye sürükle.
 - **Seni yormaz.** Görünmediği zaman kendiliğinden durur.
+- **Türkçe ve İngilizce.** Sistem dilini izler ya da ayarlardan seçtiğin dili kullanır.
 
 ## Hazır duvar kağıtları
 

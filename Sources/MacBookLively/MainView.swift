@@ -48,6 +48,9 @@ struct MainView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        // Rebuilds every label at once; the open page is kept, because it lives outside.
+        .id(model.language)
+        .environment(\.locale, model.language.locale)
         .sheet(isPresented: $addsYouTube) { YouTubeSheet() }
         .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
             for provider in providers {

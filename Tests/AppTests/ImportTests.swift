@@ -34,6 +34,16 @@ import XCTest
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: model.files.videos.path).count, 1, "no leftovers")
     }
 
+    func testLanguageSwitchesImmediately() {
+        let before = AppLanguage.current
+        defer { AppLanguage.select(before) }
+        AppLanguage.select(.english)
+        XCTAssertEqual(L("Library", "Kütüphane"), "Library")
+        AppLanguage.select(.turkish)
+        XCTAssertEqual(L("Library", "Kütüphane"), "Kütüphane")
+        XCTAssertEqual(Page.library.title, "Kütüphane")
+    }
+
     private func waitForJobs(_ model: AppModel) async throws {
         for _ in 0..<200 where !model.jobs.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertTrue(model.jobs.isEmpty)

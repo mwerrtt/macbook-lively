@@ -68,16 +68,28 @@ import SwiftUI
         repairLockScreen()
     }
 
-    private static let builtIns: [Wallpaper] = [
+    /// Computed, because the titles follow the chosen language.
+    private static var builtIns: [Wallpaper] { [
         ("6C697665-6C79-4000-8000-000000000001", L("Northern Lights", "Kuzey Işıkları"), "aurora.mov"),
         ("6C697665-6C79-4000-8000-000000000002", L("Dusk Dunes", "Günbatımı Kumulları"), "dunes.mov"),
         ("6C697665-6C79-4000-8000-000000000003", L("Drifting Deep", "Derin Mavi"), "deep.mov"),
     ].map { id, title, file in
         let size = (try? FileManager.default.attributesOfItem(atPath: builtInFolder.appendingPathComponent(file).path)[.size] as? NSNumber)?.int64Value ?? 0
         return Wallpaper(id: UUID(uuidString: id)!, title: title, source: .builtIn, fileName: file, width: 3840, height: 2160, duration: 12, frameRate: 30, byteCount: size, addedAt: .distantPast)
-    }
+    } }
 
     private static var builtInFolder: URL { Bundle.main.resourceURL!.appendingPathComponent("Wallpapers", isDirectory: true) }
+
+    // MARK: Language
+
+    var language: AppLanguage {
+        get { AppLanguage.current }
+        set {
+            objectWillChange.send()
+            AppLanguage.select(newValue)
+            wallpapers = Self.builtIns + wallpapers.filter { !$0.isBuiltIn }
+        }
+    }
 
     // MARK: Lookup
 

@@ -255,6 +255,11 @@ struct SettingsPage: View {
                 Text(L("Lower settings re-encode new videos once so they need less power every time they play.", "Düşük ayarlar yeni videoları bir kez yeniden kodlar; böylece her oynatmada daha az güç harcanır.")).footnote()
             }
             Section(L("General", "Genel")) {
+                Picker(selection: $model.language) {
+                    ForEach(AppLanguage.allCases) { Text($0.label).tag($0) }
+                } label: {
+                    Label(AppLanguage.current.isTurkish ? "Dil (Language)" : "Language", systemImage: "globe")
+                }
                 Toggle(L("Open at login", "Oturum açılınca başlat"), isOn: Binding(get: { model.launchesAtLogin }, set: { model.launchesAtLogin = $0 }))
                 LabeledContent(L("YouTube helper", "YouTube yardımcısı")) { Button(L("Update now", "Şimdi güncelle")) { model.updateYouTubeHelper() } }
                 LabeledContent(L("Library folder", "Kütüphane klasörü")) { Button(L("Show in Finder", "Finder'da göster")) { NSWorkspace.shared.open(model.files.root) } }

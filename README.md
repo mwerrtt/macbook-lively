@@ -21,7 +21,7 @@
 - **Adds videos from YouTube.** Paste a link, pick a quality, and keep the whole video or only a part.
 - **Adds your own files.** Choose MP4, MOV or M4V files, or drop them on the window.
 - **Stays out of the way.** It pauses by itself when you can't see it.
-- **Speaks English and Turkish,** following your system language.
+- **Speaks English and Turkish.** It follows your system language, or the one you pick in settings.
 
 ## Included wallpapers
 
