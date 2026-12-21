@@ -61,7 +61,10 @@ import SwiftUI
         monitor.onChange = { [weak self] in self?.refresh() }
         monitor.watchesWindows = coverRule != .never
         monitor.start()
-        Task { await makeMissingThumbnails() }
+        Task {
+            await makeMissingThumbnails()
+            await repairLengths()
+        }
         repairLockScreen()
     }
 
@@ -180,6 +183,15 @@ import SwiftUI
     private func finish(_ job: UUID, staged: URL, title: String, source: Wallpaper.Source, clip: ClosedRange<Double>?) async throws {
         let id = UUID()
         var facts = try await VideoTools.facts(staged)
+        var clip = clip
+        if let real = try await VideoTools.excessLengthFix(staged, claimed: facts.duration) {
+            if let wanted = clip {
+                guard wanted.lowerBound < real.upperBound else { throw UserMessage(L("The start time is past the end of the video.", "Başlangıç zamanı videonun sonundan ileride.")) }
+                clip = wanted.lowerBound...min(wanted.upperBound, real.upperBound)
+            } else {
+                clip = real
+            }
+        }
         let convert = VideoTools.needsWork(facts, quality: importQuality, clip: clip)
         let target = files.videos.appendingPathComponent("\(id.uuidString).\(convert ? "mp4" : staged.pathExtension.lowercased())")
         do {
@@ -224,6 +236,26 @@ import SwiftUI
         for wallpaper in wallpapers where !FileManager.default.fileExists(atPath: thumbnailURL(wallpaper).path) {
             try? await VideoTools.writeThumbnail(of: videoURL(wallpaper), to: thumbnailURL(wallpaper))
             thumbnailRevision += 1
+        }
+    }
+
+    /// Version 1.0.0 stored some YouTube videos with twice their real length, which froze them at the end.
+    func repairLengths() async {
+        for wallpaper in wallpapers {
+            guard case .youtube = wallpaper.source, let real = try? await VideoTools.excessLengthFix(videoURL(wallpaper), claimed: wallpaper.duration) else { continue }
+            let old = videoURL(wallpaper), name = "\(UUID().uuidString).mp4", new = files.videos.appendingPathComponent(name)
+            do {
+                try await VideoTools.convert(old, to: new, quality: .original, clip: real)
+                let facts = try await VideoTools.facts(new)
+                guard let index = wallpapers.firstIndex(where: { $0.id == wallpaper.id }) else { try? FileManager.default.removeItem(at: new); continue }
+                wallpapers[index].fileName = name
+                wallpapers[index].duration = facts.duration
+                wallpapers[index].frameRate = facts.frameRate
+                wallpapers[index].byteCount = facts.byteCount
+                save()
+                refresh()
+                try? FileManager.default.removeItem(at: old)
+            } catch { try? FileManager.default.removeItem(at: new) }
         }
     }
 

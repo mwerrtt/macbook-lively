@@ -43,6 +43,22 @@ final class VideoToolsTests: XCTestCase {
         XCTAssertGreaterThan(middle.redComponent, 0.2)
     }
 
+    /// The fixture is built like a YouTube download: fragmented, with a header that claims double the length.
+    func testDoubledLengthIsDetectedAndFixed() async throws {
+        let doubled = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/doubled.mp4")
+        let claimed = try await VideoTools.facts(doubled).duration
+        XCTAssertEqual(claimed, 4, accuracy: 0.1)
+        let fix = try await VideoTools.excessLengthFix(doubled, claimed: claimed)
+        XCTAssertEqual(try XCTUnwrap(fix).upperBound, 2.067, accuracy: 0.02)
+
+        let fixed = folder.appendingPathComponent("fixed.mp4")
+        try await VideoTools.convert(doubled, to: fixed, quality: .original, clip: fix)
+        let length = try await VideoTools.facts(fixed).duration
+        XCTAssertEqual(length, 2.067, accuracy: 0.02)
+        let again = try await VideoTools.excessLengthFix(fixed, claimed: length)
+        XCTAssertNil(again, "a healthy file must be left alone")
+    }
+
     func testRejectsNonVideo() async throws {
         let fake = folder.appendingPathComponent("fake.mp4")
         try Data("not a video".utf8).write(to: fake)

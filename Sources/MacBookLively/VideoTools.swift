@@ -40,6 +40,36 @@ enum VideoTools {
                           codec: formats.first.map(CMFormatDescriptionGetMediaSubType) ?? 0)
     }
 
+    /// Where the last frame really ends. Fragmented MP4s, which is what YouTube serves, can claim twice their
+    /// length; a loop would then freeze on the last frame. Reads the samples without decoding them.
+    static func contentEnd(_ url: URL) async throws -> Double? {
+        let asset = AVURLAsset(url: url)
+        guard let track = try await asset.loadTracks(withMediaType: .video).first else { return nil }
+        return try await Task.detached(priority: .utility) {
+            let reader = try AVAssetReader(asset: asset)
+            let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+            output.alwaysCopiesSampleData = false
+            guard reader.canAdd(output) else { return nil }
+            reader.add(output)
+            guard reader.startReading() else { return nil }
+            var end = 0.0
+            while let sample = output.copyNextSampleBuffer() {
+                // Empty buffers only mark the claimed end; they carry no picture.
+                guard CMSampleBufferGetNumSamples(sample) > 0 else { continue }
+                let start = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+                let length = CMSampleBufferGetDuration(sample).seconds
+                if start.isFinite { end = max(end, start + (length.isFinite ? length : 0)) }
+            }
+            return reader.status == .completed && end > 0 ? end : nil
+        }.value
+    }
+
+    /// The range to keep when a file claims to be longer than its content, otherwise nil.
+    static func excessLengthFix(_ url: URL, claimed: Double) async throws -> ClosedRange<Double>? {
+        guard let end = try await contentEnd(url), end > 0.5, claimed - end > 0.05 else { return nil }
+        return 0...end
+    }
+
     static func writeThumbnail(of video: URL, to target: URL, size: CGFloat = 960) async throws {
         let asset = AVURLAsset(url: video)
         let generator = AVAssetImageGenerator(asset: asset)
