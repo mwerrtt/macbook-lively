@@ -34,7 +34,9 @@ import SwiftUI
     @AppStorage("pauseWhenHot") var pauseWhenHot = true { didSet { settingsChanged() } }
     @AppStorage("fillScreen") var fillScreen = true { didSet { settingsChanged() } }
     @AppStorage("speed") var speed = 1.0 { didSet { settingsChanged() } }
-    @AppStorage("importQuality") var importQuality: VideoQuality = .original
+    @AppStorage("fileResolution") var fileResolution = 0
+    @AppStorage("fileLimits30") var fileLimits30 = false
+    private var fileQuality: VideoQuality { .init(maxShortSide: fileResolution > 0 ? CGFloat(fileResolution) : nil, maxFrameRate: fileLimits30 ? 30 : nil) }
 
     let files = LibraryFile.standard()
     private let engine = DesktopEngine()
@@ -51,6 +53,7 @@ import SwiftUI
         started = true
         do { try files.prepare() } catch { message = error.localizedDescription }
         removeLeftovers()
+        VideoQuality.migrate()
         let saved = files.load()
         wallpapers = Self.builtIns + saved.wallpapers.filter { !$0.isBuiltIn && FileManager.default.fileExists(atPath: files.videos.appendingPathComponent($0.fileName).path) }
         assignments = saved.assignments
@@ -185,7 +188,7 @@ import SwiftUI
             defer { try? FileManager.default.removeItem(at: staged) }
             update(job, stage: L("Copying", "Kopyalanıyor"), fraction: nil)
             try await Task.detached { try FileManager.default.copyItem(at: source, to: staged) }.value
-            try await finish(job, staged: staged, title: title, source: .file, clip: nil, quality: importQuality)
+            try await finish(job, staged: staged, title: title, source: .file, clip: nil, quality: fileQuality)
         }
     }
 

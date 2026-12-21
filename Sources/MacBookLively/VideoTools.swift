@@ -7,17 +7,23 @@ struct VideoFacts {
     var width: Int, height: Int, duration: Double, frameRate: Double, byteCount: Int64, codec: FourCharCode
 }
 
-enum VideoQuality: String, CaseIterable, Identifiable {
-    case original, balanced, saver
-    var id: String { rawValue }
-    var maxShortSide: CGFloat? { self == .original ? nil : self == .balanced ? 1440 : 1080 }
-    var maxFrameRate: Double? { self == .original ? nil : 30 }
-    var label: String {
-        switch self {
-        case .original: L("Original", "Orijinal")
-        case .balanced: L("Balanced (1440p, 30 fps)", "Dengeli (1440p, 30 fps)")
-        case .saver: L("Battery saver (1080p, 30 fps)", "Pil dostu (1080p, 30 fps)")
+/// Upper limits for a stored video. Smaller videos are never enlarged.
+struct VideoQuality: Equatable {
+    var maxShortSide: CGFloat?
+    var maxFrameRate: Double?
+    static let original = VideoQuality()
+
+    /// The same steps as YouTube's menu; 0 keeps the original.
+    static let resolutions = [0, 2160, 1440, 1080, 720, 480, 360, 240, 144]
+
+    /// Up to 1.1.0 there were three fixed choices, which also set the frame rate.
+    static func migrate(_ defaults: UserDefaults = .standard) {
+        guard let old = defaults.string(forKey: "importQuality") else { return }
+        if let resolution = ["balanced": 1440, "saver": 1080][old] {
+            defaults.set(resolution, forKey: "fileResolution")
+            defaults.set(true, forKey: "fileLimits30")
         }
+        defaults.removeObject(forKey: "importQuality")
     }
 }
 

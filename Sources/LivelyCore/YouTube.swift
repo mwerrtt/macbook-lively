@@ -52,6 +52,9 @@ public struct YouTubeOption: Equatable, Sendable, Identifiable {
 
     public var id: Int { resolution }
     public var name: String {
+        Self.name(resolution, frameRate: frameRate)
+    }
+    public static func name(_ resolution: Int, frameRate: Double = 0) -> String {
         let rate = frameRate > 31 ? "\(Int(frameRate.rounded()))" : ""
         let badge = resolution >= 4320 ? " 8K" : resolution >= 2160 ? " 4K" : resolution >= 720 ? " HD" : ""
         return "\(resolution)p\(rate)\(badge)"

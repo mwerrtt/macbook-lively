@@ -15,7 +15,7 @@ final class VideoToolsTests: XCTestCase {
 
     func testSaverQualityAndClip() async throws {
         let target = folder.appendingPathComponent("a.mp4")
-        try await VideoTools.convert(sample, to: target, quality: .saver, clip: 2...4)
+        try await VideoTools.convert(sample, to: target, quality: .init(maxShortSide: 1080, maxFrameRate: 30), clip: 2...4)
         let facts = try await VideoTools.facts(target)
         XCTAssertEqual([facts.width, facts.height], [1920, 1080])
         XCTAssertEqual(facts.duration, 2, accuracy: 0.2)
@@ -34,7 +34,7 @@ final class VideoToolsTests: XCTestCase {
         try await export.export(to: rotated, as: .mov)
 
         let target = folder.appendingPathComponent("b.mp4"), picture = folder.appendingPathComponent("b.png")
-        try await VideoTools.convert(rotated, to: target, quality: .saver)
+        try await VideoTools.convert(rotated, to: target, quality: .init(maxShortSide: 1080, maxFrameRate: 30))
         let facts = try await VideoTools.facts(target)
         XCTAssertEqual([facts.width, facts.height], [1080, 1920])
         try await VideoTools.writeThumbnail(of: target, to: picture, size: 200)
@@ -108,6 +108,28 @@ final class VideoToolsTests: XCTestCase {
         return bytes
     }
     private func difference(_ a: [UInt8], _ b: [UInt8]) -> Double { Double(zip(a, b).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }) / Double(a.count) }
+
+    func testResolutionAloneKeepsTheFrameRateAndNeverEnlarges() async throws {
+        let target = folder.appendingPathComponent("small.mp4")
+        try await VideoTools.convert(sample, to: target, quality: .init(maxShortSide: 240), clip: 0...1)
+        let facts = try await VideoTools.facts(target)
+        XCTAssertEqual(facts.height, 240)
+        XCTAssertEqual(facts.frameRate, 30, accuracy: 1)
+        XCTAssertFalse(VideoTools.needsWork(facts, quality: .init(maxShortSide: 1080), clip: nil))
+    }
+
+    func testOldQualityChoiceIsCarriedOver() throws {
+        let name = "lively-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set("balanced", forKey: "importQuality")
+        VideoQuality.migrate(defaults)
+        XCTAssertEqual(defaults.integer(forKey: "fileResolution"), 1440)
+        XCTAssertTrue(defaults.bool(forKey: "fileLimits30"))
+        defaults.set(720, forKey: "fileResolution")
+        VideoQuality.migrate(defaults)
+        XCTAssertEqual(defaults.integer(forKey: "fileResolution"), 720, "a later choice must survive the next launch")
+    }
 
     func testRejectsNonVideo() async throws {
         let fake = folder.appendingPathComponent("fake.mp4")

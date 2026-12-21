@@ -44,7 +44,7 @@ Three original 4K loops, ready on first launch.
 | You use any other app | Optional |
 | The Mac runs on battery | Optional |
 
-Videos are decoded by the Mac's media hardware, and displays that show the same wallpaper share one decoder. You can also have added video files converted to 1440p or 1080p at 30 fps when you add them.
+Videos are decoded by the Mac's media hardware, and displays that show the same wallpaper share one decoder. You can also have added video files converted to a lower resolution or 30 fps when you add them.
 
 ## Install
 

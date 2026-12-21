@@ -256,11 +256,12 @@ struct SettingsPage: View {
                 Text(L("The wallpaper always pauses while the display is locked or asleep.", "Ekran kilitliyken ya da uykudayken duvar kağıdı her zaman durur.")).footnote()
             }
             Section {
-                Picker(L("Quality of added files", "Eklenen dosyaların kalitesi"), selection: $model.importQuality) {
-                    ForEach(VideoQuality.allCases) { Text($0.label).tag($0) }
+                Picker(L("Quality of added files", "Eklenen dosyaların kalitesi"), selection: $model.fileResolution) {
+                    ForEach(VideoQuality.resolutions, id: \.self) { Text($0 == 0 ? L("Original", "Orijinal") : YouTubeOption.name($0)).tag($0) }
                 }
+                Toggle(L("At most 30 frames per second", "Saniyede en fazla 30 kare"), isOn: $model.fileLimits30)
             } header: { Text(L("Adding videos", "Video ekleme")) } footer: {
-                Text(L("Lower settings re-encode new videos once so they need less power every time they play. For YouTube videos, you pick the quality when you add them.", "Düşük ayarlar yeni videoları bir kez yeniden kodlar; böylece her oynatmada daha az güç harcanır. YouTube videolarında kaliteyi eklerken seçersin.")).footnote()
+                Text(L("Larger files are converted once when you add them, so they need less power every time they play. Smaller ones stay as they are. For YouTube videos, you pick the quality when you add them.", "Seçtiğinden büyük dosyalar eklenirken bir kez dönüştürülür; böylece her oynatmada daha az güç harcanır. Küçükler olduğu gibi kalır. YouTube videolarında kaliteyi eklerken seçersin.")).footnote()
             }
             Section(L("General", "Genel")) {
                 Picker(selection: $model.language) {
