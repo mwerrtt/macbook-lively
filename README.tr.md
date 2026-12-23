@@ -6,7 +6,9 @@
 
 **Mac'in için ücretsiz, açık kaynak canlı duvar kağıtları. Hem masaüstünde hem kilit ekranında.**
 
-[English](README.md)
+[**macOS için indir**](https://github.com/mwerrtt/macbook-lively/releases/download/v1.2.0/MacBook-Lively-1.2.0.zip) · [Kurulum](#kurulum) · [Kilit ekranı](#kilit-ekranı) · [YouTube](#youtube) · [English](README.md)
+
+![macOS 14+](https://img.shields.io/badge/macOS-14%2B-1f6feb) ![Swift](https://img.shields.io/badge/Swift-SwiftUI-f05138) ![Lisans: MIT](https://img.shields.io/badge/lisans-MIT-2ea043)
 
 <img src="docs/images/library.png" width="860" alt="MacBook Lively kütüphanesi">
 
@@ -28,6 +30,8 @@
 <div align="center"><b>Kuzey Işıkları</b> · <b>Günbatımı Kumulları</b> · <b>Derin Mavi</b></div>
 
 ## Pil dostu
+
+<img src="docs/images/settings.png" width="640" alt="Güç ayarları">
 
 | Duvar kağıdı şu durumda durur | Varsayılan |
 | --- | --- |
@@ -61,6 +65,8 @@ open dist
 </details>
 
 ## Kilit ekranı
+
+<img src="docs/images/lockScreen.png" width="640" alt="Kilit ekranı sayfası">
 
 macOS kilit ekranında yalnızca kendi hareketli duvar kağıtlarını oynatır. Uygulama, videonu bu listenin sana ait kopyasına ekleyip seçer. Yönetici şifresi gerekmez ve önceki seçimin yedeklenir. Bu, Apple'ın resmi bir arayüzü olmadığı için bir macOS güncellemesi özelliği bozabilir. macOS 26 üzerinde geliştirildi ve denendi.
 

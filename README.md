@@ -6,7 +6,7 @@
 
 **Free, open-source live wallpapers for your Mac, on the desktop and the lock screen.**
 
-[Türkçe](README.tr.md)
+[**Download for macOS**](https://github.com/mwerrtt/macbook-lively/releases/download/v1.2.0/MacBook-Lively-1.2.0.zip) · [Install](#install) · [Lock screen](#the-lock-screen) · [YouTube](#youtube) · [Development](#development) · [Türkçe](README.tr.md)
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-1f6feb) ![Swift](https://img.shields.io/badge/Swift-SwiftUI-f05138) ![License: MIT](https://img.shields.io/badge/license-MIT-2ea043)
 
